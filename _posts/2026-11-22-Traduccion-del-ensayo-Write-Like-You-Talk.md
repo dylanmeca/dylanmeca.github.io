@@ -10,7 +10,7 @@ toc_sticky: true
 
 Esta es mi traducción al español de Write Like You Talk («Escribe como hablas»), un ensayo de Paul Graham publicado en octubre de 2015, en el que explica por qué es mejor escribir como si estuviéramos hablando con un amigo.
 
-*_Octubre de 2015_*
+*Octubre de 2015*
 
 Aquí tienes un truco sencillo para conseguir que más gente lea lo que escribes: **escribe como hablas.**
 
