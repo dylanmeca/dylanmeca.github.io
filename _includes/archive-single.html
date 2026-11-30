@@ -69,7 +69,7 @@
     <div class="archive__item-body">
       <div class="archive__item-copy">
         {% if post.excerpt %}
-          <p class="archive__item-excerpt p-summary" itemprop="description">{{ post.excerpt | markdownify | strip_html | truncate: 160 }}</p>
+          <p class="archive__item-excerpt p-summary" itemprop="description">{{ post.excerpt | markdownify | strip_html }}</p>
         {% endif %}
 
         {% if post.categories.size > 0 %}
