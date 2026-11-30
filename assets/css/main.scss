@@ -104,6 +104,28 @@ blockquote {
   font-family: "Cormorant Garamond", Georgia, serif;
 }
 
+/* Buscador en escritorio: proporciones compactas de la vista movil. */
+@media (min-width: 1024px) {
+  .search-content {
+    padding-block: 16px;
+  }
+
+  .search-content .search-content__form {
+    width: 100%;
+    max-width: 600px;
+    padding: 16px;
+  }
+
+  .search-content .search-input {
+    font-size: 25px; /* Equivalente a 1.563em en movil (16px). */
+    line-height: normal;
+  }
+
+  .search-content .search-input::placeholder {
+    font-size: inherit;
+  }
+}
+
 /* Encabezado del TOC */
 .toc .nav__title {
     font-family: "Cinzel", Georgia, serif;
