@@ -30,6 +30,9 @@ $base0d: #86BFD9;  // Azul suave
 $base0e: #C5A4D8;  // Lavanda apagada
 $base0f: #BFA184;  // Bronce
 
+/* Activar la distribución de escritorio desde tablets. */
+$large: 768px;
+
 @import "minimal-mistakes"; // main partials
 
 /* Textos y párrafos */
@@ -397,4 +400,58 @@ blockquote {
 figure.highlight pre {
   color-scheme: dark;
   scrollbar-color: #746F72 #1A1718;
+}
+
+/* Navegación y columnas adaptadas a tablets (768–1023 px). */
+@media (min-width: 768px) and (max-width: 1023px) {
+  html { font-size: $doc-font-size-medium; }
+
+  #main, .breadcrumbs { --tablet-sidebar-width: 160px; }
+
+  .sidebar {
+    width: calc(var(--tablet-sidebar-width) - 1em);
+  }
+
+  .archive,
+  .page {
+    width: calc(100% - var(--tablet-sidebar-width));
+    padding-inline-end: var(--tablet-sidebar-width);
+  }
+
+  /* Los archivos no tienen índice lateral: aprovechar ese espacio. */
+  .archive,
+  .page:not(:has(.sidebar__right)) {
+    padding-inline-end: 0;
+  }
+
+  .sidebar__right {
+    width: var(--tablet-sidebar-width);
+    margin-inline-end: calc(-1 * var(--tablet-sidebar-width));
+  }
+
+  .page__related,
+  .breadcrumbs ol {
+    width: calc(100% - var(--tablet-sidebar-width));
+  }
+
+  .sidebar .author__urls li { white-space: normal; }
+  .sidebar .author__urls a { overflow-wrap: anywhere; }
+
+  .greedy-nav .visible-links a {
+    margin-inline: 0.55rem;
+    font-size: 0.95rem;
+  }
+}
+
+/* En móvil, el título y los botones conservan espacio suficiente. */
+@media (max-width: 767px) {
+  .greedy-nav .site-title {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .greedy-nav .search__toggle,
+  .greedy-nav .greedy-nav__toggle {
+    flex-shrink: 0;
+  }
 }
