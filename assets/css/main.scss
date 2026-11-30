@@ -31,7 +31,7 @@ $base0e: #C5A4D8;  // Lavanda apagada
 $base0f: #BFA184;  // Bronce
 
 /* Activar la distribución de escritorio desde tablets. */
-$large: 768px;
+$large: 599px;
 
 @import "minimal-mistakes"; // main partials
 
@@ -342,7 +342,7 @@ blockquote {
  * Vista movil como en la referencia: TITULO arriba, resumen y
  * categorias a la IZQUIERDA, imagen a la DERECHA (sin apilar).
  */
-@media (max-width: 700px) {
+@media (width < 599px) {
   .list__item .archive__item-body {
     flex-direction: row;
     align-items: flex-start;
@@ -402,8 +402,8 @@ figure.highlight pre {
   scrollbar-color: #746F72 #1A1718;
 }
 
-/* Navegación y columnas adaptadas a tablets (768–1023 px). */
-@media (min-width: 768px) and (max-width: 1023px) {
+/* Navegación y columnas adaptadas a tablets (599–1023 px). */
+@media (min-width: 599px) and (width < 1024px) {
   html { font-size: $doc-font-size-medium; }
 
   #main, .breadcrumbs { --tablet-sidebar-width: 160px; }
@@ -444,7 +444,7 @@ figure.highlight pre {
 }
 
 /* En móvil, el título y los botones conservan espacio suficiente. */
-@media (max-width: 767px) {
+@media (width < 599px) {
   .greedy-nav .site-title {
     min-width: 0;
     overflow-wrap: anywhere;
@@ -457,7 +457,7 @@ figure.highlight pre {
 }
 
 /* Portada en tablets: entradas compactas, con la imagen a la derecha. */
-@media (min-width: 768px) and (max-width: 1023px) {
+@media (min-width: 599px) and (width < 1024px) {
   .layout--home .archive .entries-list > .list__item + .list__item {
     margin-top: 1.5rem;
   }
@@ -500,5 +500,35 @@ figure.highlight pre {
     aspect-ratio: 16 / 10;
     object-fit: cover;
     border-radius: 10px;
+  }
+}
+
+/* Tablets pequeñas: conservar las columnas sin sacrificar la lectura. */
+@media (min-width: 599px) and (width < 768px) {
+  #main, .breadcrumbs { --tablet-sidebar-width: 120px; }
+
+  .sidebar .author__avatar img { max-width: 90px; }
+  .sidebar .author__name { overflow-wrap: anywhere; }
+
+  .greedy-nav .site-title {
+    min-width: 0;
+    margin-inline-end: 0.35rem;
+    font-size: 0.95rem;
+  }
+
+  .greedy-nav .visible-links a {
+    margin-inline: 0.35rem;
+    font-size: 0.85rem;
+  }
+
+  .greedy-nav .search__toggle { flex-shrink: 0; }
+
+  .layout--home .archive .entries-list .archive__item-title {
+    font-size: 1.15rem;
+  }
+
+  .layout--home .archive .entries-list .archive__item-body { gap: 12px; }
+  .layout--home .archive .entries-list .archive__item-image {
+    max-width: 132px;
   }
 }
