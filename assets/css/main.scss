@@ -255,15 +255,6 @@ blockquote {
   margin-bottom: 0;
 }
 
-/* Mostrar hasta tres líneas del resumen en las tarjetas de entradas. */
-.archive__item-copy .archive__item-excerpt {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-}
-
 .list__item .archive__item-image {
   display: block;
   flex: 0 0 44%;
