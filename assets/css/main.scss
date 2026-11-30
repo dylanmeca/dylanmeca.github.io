@@ -31,7 +31,7 @@ $base0e: #C5A4D8;  // Lavanda apagada
 $base0f: #BFA184;  // Bronce
 
 /* Activar la distribución de escritorio desde tablets. */
-$large: 599px;
+$large: 580px;
 
 @import "minimal-mistakes"; // main partials
 
@@ -342,7 +342,7 @@ blockquote {
  * Vista movil como en la referencia: TITULO arriba, resumen y
  * categorias a la IZQUIERDA, imagen a la DERECHA (sin apilar).
  */
-@media (width < 599px) {
+@media (max-width: 579.98px) {
   .list__item .archive__item-body {
     flex-direction: row;
     align-items: flex-start;
@@ -402,18 +402,20 @@ figure.highlight pre {
   scrollbar-color: #746F72 #1A1718;
 }
 
-/* Navegación y columnas adaptadas a tablets (599–1023 px). */
-@media (min-width: 599px) and (width < 1024px) {
+/* Vista tablet unificada (580–1023 px): una sola distribución fluida. */
+@media (min-width: 580px) and (max-width: 1023.98px) {
   html { font-size: $doc-font-size-medium; }
 
-  #main, .breadcrumbs { --tablet-sidebar-width: 160px; }
+  #main, .breadcrumbs { --tablet-sidebar-width: clamp(120px, 20vw, 160px); }
 
   .sidebar {
+    float: inline-start;
     width: calc(var(--tablet-sidebar-width) - 1em);
   }
 
   .archive,
   .page {
+    float: inline-end;
     width: calc(100% - var(--tablet-sidebar-width));
     padding-inline-end: var(--tablet-sidebar-width);
   }
@@ -437,14 +439,21 @@ figure.highlight pre {
   .sidebar .author__urls li { white-space: normal; }
   .sidebar .author__urls a { overflow-wrap: anywhere; }
 
+  .greedy-nav .site-title {
+    min-width: 0;
+    margin-inline-end: 0.35rem;
+  }
+
   .greedy-nav .visible-links a {
-    margin-inline: 0.55rem;
+    margin-inline: clamp(0.35rem, 0.9vw, 0.55rem);
     font-size: 0.95rem;
   }
+
+  .greedy-nav .search__toggle { flex-shrink: 0; }
 }
 
 /* En móvil, el título y los botones conservan espacio suficiente. */
-@media (width < 599px) {
+@media (max-width: 579.98px) {
   .greedy-nav .site-title {
     min-width: 0;
     overflow-wrap: anywhere;
@@ -457,78 +466,48 @@ figure.highlight pre {
 }
 
 /* Portada en tablets: entradas compactas, con la imagen a la derecha. */
-@media (min-width: 599px) and (width < 1024px) {
-  .layout--home .archive .entries-list > .list__item + .list__item {
+@media (min-width: 580px) and (max-width: 1023.98px) {
+  .archive .entries-list > .list__item + .list__item {
     margin-top: 1.5rem;
   }
 
-  .layout--home .archive .entries-list .archive__item-title {
+  .archive .entries-list .archive__item-title {
     margin: 0 0 0.3em;
     font-size: 1.25rem;
     line-height: 1.25;
     overflow-wrap: anywhere;
   }
 
-  .layout--home .archive .entries-list .archive__item-body {
+  .archive .entries-list .archive__item-body {
     gap: 16px;
     align-items: flex-start;
   }
 
-  .layout--home .archive .entries-list .archive__item-excerpt {
+  .archive .entries-list .archive__item-excerpt {
     font-size: 0.95rem;
     line-height: 1.5;
   }
 
-  .layout--home .archive .entries-list .archive__item-date {
+  .archive .entries-list .archive__item-date {
     font-size: 0.8rem;
     margin-bottom: 0.55em;
   }
 
-  .layout--home .archive .entries-list .archive__item-categories {
+  .archive .entries-list .archive__item-categories {
     font-size: 0.8rem;
     margin-top: 0.55em;
   }
 
-  .layout--home .archive .entries-list .archive__item-image {
+  .archive .entries-list .archive__item-image {
     flex: 0 0 30%;
     width: 30%;
     max-width: 176px;
     border-radius: 10px;
   }
 
-  .layout--home .archive .entries-list .archive__item-image img {
+  .archive .entries-list .archive__item-image img {
     aspect-ratio: 16 / 10;
     object-fit: cover;
     border-radius: 10px;
-  }
-}
-
-/* Tablets pequeñas: conservar las columnas sin sacrificar la lectura. */
-@media (min-width: 599px) and (width < 768px) {
-  #main, .breadcrumbs { --tablet-sidebar-width: 120px; }
-
-  .sidebar .author__avatar img { max-width: 90px; }
-  .sidebar .author__name { overflow-wrap: anywhere; }
-
-  .greedy-nav .site-title {
-    min-width: 0;
-    margin-inline-end: 0.35rem;
-    font-size: 0.95rem;
-  }
-
-  .greedy-nav .visible-links a {
-    margin-inline: 0.35rem;
-    font-size: 0.85rem;
-  }
-
-  .greedy-nav .search__toggle { flex-shrink: 0; }
-
-  .layout--home .archive .entries-list .archive__item-title {
-    font-size: 1.15rem;
-  }
-
-  .layout--home .archive .entries-list .archive__item-body { gap: 12px; }
-  .layout--home .archive .entries-list .archive__item-image {
-    max-width: 132px;
   }
 }
