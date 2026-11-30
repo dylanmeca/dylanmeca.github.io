@@ -49,23 +49,23 @@ $(function() {
   measureLinks();
 
   var winWidth = $( window ).width();
-  // Set the last measured CSS width breakpoint: 0: <768px, 1: <1024px, 2: < 1280px, 3: >= 1280px.
-  var lastBreakpoint = winWidth < 768 ? 0 : winWidth < 1024 ? 1 : winWidth < 1280 ? 2 : 3;
+  // Set the last measured CSS width breakpoint: 0: <599px, 1: <1024px, 2: < 1280px, 3: >= 1280px.
+  var lastBreakpoint = winWidth < 599 ? 0 : winWidth < 1024 ? 1 : winWidth < 1280 ? 2 : 3;
 
   var availableSpace, numOfVisibleItems, requiredSpace, timer;
 
   function check() {
 
     winWidth = $( window ).width();
-    // Set the current CSS width breakpoint: 0: <768px, 1: <1024px, 2: < 1280px, 3: >= 1280px.
-    var curBreakpoint = winWidth < 768 ? 0 : winWidth < 1024 ? 1 : winWidth < 1280 ? 2 : 3;
+    // Set the current CSS width breakpoint: 0: <599px, 1: <1024px, 2: < 1280px, 3: >= 1280px.
+    var curBreakpoint = winWidth < 599 ? 0 : winWidth < 1024 ? 1 : winWidth < 1280 ? 2 : 3;
     // If current breakpoint is different from last measured breakpoint, measureLinks again
     if(curBreakpoint !== lastBreakpoint) measureLinks();
     // Set the last measured CSS width breakpoint with the current breakpoint
     lastBreakpoint = curBreakpoint;
 
     // Mobile: all navigation links belong in the hamburger menu.
-    if (winWidth < 768) {
+    if (winWidth < 599) {
       $vlinks.children().prependTo($hlinks);
       $btn.attr("count", $hlinks.children().length)
         .toggleClass("hidden", !$hlinks.children().length);
