@@ -455,3 +455,50 @@ figure.highlight pre {
     flex-shrink: 0;
   }
 }
+
+/* Portada en tablets: entradas compactas, con la imagen a la derecha. */
+@media (min-width: 768px) and (max-width: 1023px) {
+  .layout--home .archive .entries-list > .list__item + .list__item {
+    margin-top: 1.5rem;
+  }
+
+  .layout--home .archive .entries-list .archive__item-title {
+    margin: 0 0 0.3em;
+    font-size: 1.25rem;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+  }
+
+  .layout--home .archive .entries-list .archive__item-body {
+    gap: 16px;
+    align-items: flex-start;
+  }
+
+  .layout--home .archive .entries-list .archive__item-excerpt {
+    font-size: 0.95rem;
+    line-height: 1.5;
+  }
+
+  .layout--home .archive .entries-list .archive__item-date {
+    font-size: 0.8rem;
+    margin-bottom: 0.55em;
+  }
+
+  .layout--home .archive .entries-list .archive__item-categories {
+    font-size: 0.8rem;
+    margin-top: 0.55em;
+  }
+
+  .layout--home .archive .entries-list .archive__item-image {
+    flex: 0 0 30%;
+    width: 30%;
+    max-width: 176px;
+    border-radius: 10px;
+  }
+
+  .layout--home .archive .entries-list .archive__item-image img {
+    aspect-ratio: 16 / 10;
+    object-fit: cover;
+    border-radius: 10px;
+  }
+}
