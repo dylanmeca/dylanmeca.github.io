@@ -64,6 +64,23 @@ $(function() {
     // Set the last measured CSS width breakpoint with the current breakpoint
     lastBreakpoint = curBreakpoint;
 
+    // Mobile: all navigation links belong in the hamburger menu.
+    if (winWidth < 768) {
+      $vlinks.children().prependTo($hlinks);
+      $btn.attr("count", $hlinks.children().length)
+        .toggleClass("hidden", !$hlinks.children().length);
+      return;
+    }
+
+    // Tablet: keep the complete navigation visible, just like desktop.
+    if (winWidth < 1024) {
+      $hlinks.children().appendTo($vlinks);
+      $hlinks.addClass("hidden");
+      $btn.attr("count", 0).addClass("hidden").removeClass("close");
+      clearTimeout(timer);
+      return;
+    }
+
     // Get instant state
     numOfVisibleItems = $vlinks.children().length;
     // Decrease the width of visible elements from the nav innerWidth to find out the available space for navItems
