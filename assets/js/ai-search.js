@@ -63,7 +63,7 @@ function renderMarkdown(parent, text) {
 if (panel && input) init(panel, input);
 function init(panel, input) {
   const pick = name => panel.querySelector(`.ai-overview__${name}`);
-  const ui = Object.fromEntries(['status','start','stop','layout','answer','sources','source-list','expand','note'].map(n=>[n,pick(n)]));
+  const ui = Object.fromEntries(['status','start','stop','layout','answer','sources','source-list','expand'].map(n=>[n,pick(n)]));
   const minLength = Math.max(4, Number(panel.dataset.minLength) || 4);
   const debounce = Math.max(750, Number(panel.dataset.debounce) || 1500);
   const maxSources = Math.min(5, Math.max(1, Number(panel.dataset.maxSources) || 3));
@@ -139,7 +139,7 @@ function init(panel, input) {
     const q=query(); if(!force && q===lastQuery) return;
     cancel(); lastQuery=q; reset(); if(!valid(q)) return;
     // No enviar solicitudes sin fuentes relevantes ni consultas demasiado cortas.
-    panel.hidden=false; state('Preparando visión general…');
+    panel.hidden=false; state('Preparando búsqueda inteligente…');
     timer=setTimeout(()=>void run(q),force?0:debounce);
   }
   input.addEventListener('input',()=>schedule()); input.addEventListener('keyup',()=>schedule());
