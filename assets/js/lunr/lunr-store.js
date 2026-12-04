@@ -17,6 +17,7 @@ var store = [
       {
         "title": {{ doc.title | jsonify }},
         "ai_source": true,
+        "date": {% if doc.date %}{{ doc.date | date: "%Y-%m-%d" | jsonify }}{% else %}null{% endif %},
         "excerpt":
           {%- if site.search_full_content == true -%}
             {{ doc.content | newline_to_br |
@@ -44,10 +45,10 @@ var store = [
         "categories": {{ doc.categories | jsonify }},
         "tags": {{ doc.tags | jsonify }},
         "url": {{ doc.url | relative_url | jsonify }},
-        "teaser": {{ teaser | relative_url | jsonify }}
-      }{%- unless forloop.last and l -%},{%- endunless -%}
+        "teaser": {% if teaser and teaser != "" %}{{ teaser | relative_url | jsonify }}{% elsif doc.header.image %}{{ doc.header.image | relative_url | jsonify }}{% else %}null{% endif %}
+      },
     {%- endfor -%}
-  {%- endfor -%}{%- if site.lunr.search_within_pages -%},
+  {%- endfor -%}{%- if site.lunr.search_within_pages -%}
   {%- assign pages = site.pages | where_exp: 'doc', 'doc.search != false' | where_exp: 'doc', 'doc.title != null' -%}
   {%- for doc in pages -%}
     {%- if forloop.last -%}
@@ -80,6 +81,6 @@ var store = [
           strip_html | strip_newlines | truncatewords: 50 | jsonify }},
         {%- endif -%}
       "url": {{ doc.url | absolute_url | jsonify }}
-  }{%- unless forloop.last and l -%},{%- endunless -%}
+  },
   {%- endfor -%}
 {%- endif -%}]
