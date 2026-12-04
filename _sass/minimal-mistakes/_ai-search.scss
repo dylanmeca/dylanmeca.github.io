@@ -27,7 +27,7 @@
   &__answer { white-space: pre-wrap; position: relative; }
   &__answer p, &__answer ul, &__answer ol { margin: 0 0 0.65em; }
   &__answer ul, &__answer ol { padding-left: 1.3em; }
-  &__answer h3 { font: 700 1em/1.4 "Cormorant Garamond", Georgia, serif; color: var(--ai-gold); margin: 0.5em 0; }
+  &__answer h3 { font: 700 1em/1.4 "Cinzel", Georgia, serif; color: var(--ai-gold); margin: 0.5em 0; }
   &__answer code { overflow-wrap: anywhere; }
   &__answer.is-collapsed { max-height: 12rem; overflow: hidden; mask-image: linear-gradient(#000 75%, transparent); }
   &__sources { border: 1px solid var(--ai-line); border-radius: 0.85rem; padding: 0.75rem 0.85rem; }
@@ -35,7 +35,7 @@
   &__source { display: block; text-decoration: none; color: var(--ai-gold); padding: 0.55rem 0; }
   &__source + &__source { border-top: 1px solid var(--ai-line); }
   &__source:hover { color: var(--ai-accent); text-decoration: none; }
-  &__source-title { display: block; font-weight: 700; line-height: 1.3; }
+  &__source-title { display: block; font-family: "Cinzel", Georgia, serif; font-weight: 700; line-height: 1.3; }
   &__source-domain, &__source-excerpt { display: block; font-size: 0.76rem; color: var(--ai-muted); line-height: 1.35; }
   &__source-excerpt { margin-top: 0.2rem; }
   &__expand, &__start, &__stop {
