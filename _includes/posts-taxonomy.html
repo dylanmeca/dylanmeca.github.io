@@ -1,38 +1,44 @@
-{% assign locale = include.locale | default: site.locale %}
-{% assign items_max = 0 %}
-{% for item in include.taxonomies %}
-  {% if item[1].size > items_max %}
-    {% assign items_max = item[1].size %}
-  {% endif %}
-{% endfor %}
-
-<ul class="taxonomy__index">
-  {% for i in (1..items_max) reversed %}
-    {% for item in include.taxonomies %}
-      {% if item[1].size == i %}
-        <li>
-          <a href="#{{ item[0] | slugify }}">
-            <strong>{{ item[0] }}</strong> <span class="taxonomy__count">{{ i }}</span>
-          </a>
-        </li>
-      {% endif %}
-    {% endfor %}
-  {% endfor %}
-</ul>
-
-{% assign entries_layout = page.entries_layout | default: 'list' %}
-{% for i in (1..items_max) reversed %}
-  {% for taxonomy in include.taxonomies %}
-    {% if taxonomy[1].size == i %}
-      <section id="{{ taxonomy[0] | slugify }}" class="taxonomy__section">
-        <h2 class="archive__subtitle">{{ taxonomy[0] }}</h2>
-        <div class="entries-{{ entries_layout }}">
-          {% for post in taxonomy.last %}
-            {% include archive-single-simple.html locale=locale type=entries_layout %}
-          {% endfor %}
-        </div>
-        <a href="#page-title" class="back-to-top">{{ site.data.ui-text[locale].back_to_top | default: 'Back to Top' }} &uarr;</a>
-      </section>
+{% assign taxonomy_kind = page.layout %}
+{% assign taxonomy_label = 'categoría' %}
+{% assign taxonomy_plural = 'categorías' %}
+{% if taxonomy_kind == 'tags' %}
+  {% assign taxonomy_label = 'etiqueta' %}
+  {% assign taxonomy_plural = 'etiquetas' %}
+{% endif %}
+{% assign sorted_taxonomies = include.taxonomies | sort %}
+<link rel="stylesheet" href="{{ '/assets/css/taxonomy-index.css' | relative_url }}?v={{ site.time | date: '%s' }}">
+<div class="editorial-taxonomy" data-kind="{{ taxonomy_kind | escape }}" data-index="{{ '/assets/data/taxonomy-posts.json' | relative_url }}?v={{ site.time | date: '%s' }}" data-plural="{{ taxonomy_plural }}">
+  <div class="editorial-taxonomy__ornament" aria-hidden="true"><span></span></div>
+  <div class="editorial-taxonomy__tools" hidden>
+    <label class="sr-only" for="taxonomy-filter">Buscar {{ taxonomy_label }}</label>
+    <input id="taxonomy-filter" class="editorial-taxonomy__filter" type="search" placeholder="Buscar {{ taxonomy_label }}..." autocomplete="off">
+    <p class="editorial-taxonomy__total" role="status"></p>
+    {% if taxonomy_kind == 'tags' %}
+      <nav class="editorial-taxonomy__alphabet" aria-label="Índice alfabético"></nav>
     {% endif %}
-  {% endfor %}
-{% endfor %}
+  </div>
+  <noscript><p>Activa JavaScript para explorar las publicaciones por {{ taxonomy_label }}. También puedes consultarlas en la <a href="{{ '/' | relative_url }}">portada del blog</a>.</p></noscript>
+  <div class="editorial-taxonomy__groups">
+    {% for taxonomy in sorted_taxonomies %}
+      {% assign taxonomy_count = taxonomy[1].size %}
+      <details class="editorial-taxonomy__group" id="{{ taxonomy[0] | slugify | escape }}" data-name="{{ taxonomy[0] | escape }}" data-count="{{ taxonomy_count }}">
+        <summary class="editorial-taxonomy__summary">
+          <span class="editorial-taxonomy__name">{{ taxonomy[0] | escape }}</span>
+          <span class="editorial-taxonomy__leader" aria-hidden="true"></span>
+          <span class="editorial-taxonomy__count">{{ taxonomy_count }} <span class="editorial-taxonomy__count-label">{% if taxonomy_count == 1 %}publicación{% else %}publicaciones{% endif %}</span></span>
+        </summary>
+        <div class="editorial-taxonomy__body">
+          <ol class="editorial-taxonomy__posts" aria-label="Publicaciones de {{ taxonomy[0] | escape }}"></ol>
+          <p class="editorial-taxonomy__status" role="status" aria-live="polite"></p>
+          <div class="editorial-taxonomy__actions">
+            <button type="button" class="editorial-taxonomy__more" hidden>Mostrar más publicaciones</button>
+            <button type="button" class="editorial-taxonomy__less" hidden>Mostrar menos</button>
+            <button type="button" class="editorial-taxonomy__retry" hidden>Reintentar</button>
+          </div>
+        </div>
+      </details>
+    {% endfor %}
+  </div>
+  <p class="editorial-taxonomy__empty" hidden>No se encontraron {{ taxonomy_plural }}.</p>
+</div>
+<script src="{{ '/assets/js/taxonomy-index.js' | relative_url }}?v={{ site.time | date: '%s' }}" defer></script>
