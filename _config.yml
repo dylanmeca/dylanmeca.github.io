@@ -73,13 +73,13 @@ search_full_content      : true # true, false (default)
 search_provider          : lunr # lunr (default), algolia, google
 lunr:
   search_within_pages    : true # true, false (default)
-# Vista general con IA local (no requiere API ni servidor).
+# Vista general con Cloudflare Workers AI (sin descargar modelos).
 ai_search:
   enabled: true
   minimum_query_length: 4
-  debounce_ms: 1200
+  debounce_ms: 1500
   max_sources: 3
-  auto_download: true # En conexiones limitadas o móviles se solicita permiso.
+  endpoint: "https://ai.dylanmeca.workers.dev/"
 algolia:
   application_id         : # YOUR_APPLICATION_ID
   index_name             : # YOUR_INDEX_NAME
