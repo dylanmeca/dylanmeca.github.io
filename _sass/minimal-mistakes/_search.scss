@@ -160,3 +160,76 @@
     .search-hit__body { gap: 0.6rem; }
   }
 }
+
+
+/* Barra de búsqueda redondeada: conserva el buscador y la IA existentes. */
+.search-content .search-content__form.search-content__form--rounded {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 800px;
+  min-height: 52px;
+  margin: 0 0 16px;
+  padding: 0 10px 0 13px;
+  border: 1px solid #66533d;
+  border-radius: 999px;
+  background: transparent;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+
+  &:hover { border-color: #A68B5B; }
+  &:focus-within {
+    border-color: #A68B5B;
+    box-shadow: 0 0 0 2px rgba(166, 139, 91, 0.15);
+  }
+  .search-field__icon { flex: 0 0 18px; color: #A68B5B; }
+  input#search.search-input {
+    flex: 1 1 0%;
+    width: 0;
+    min-width: 0;
+    min-height: 48px;
+    height: 48px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    outline: none;
+    box-shadow: none;
+    background: transparent;
+    color: #D8C5A2;
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    font-size: 16px !important;
+    line-height: 1.25 !important;
+    &::placeholder {
+      color: #A9A19C;
+      font-family: inherit;
+      font-size: 16px !important;
+      line-height: 1.25;
+      opacity: 1;
+    }
+    &::-webkit-search-cancel-button, &::-webkit-search-decoration { -webkit-appearance: none; appearance: none; }
+  }
+  .search-field__clear {
+    flex: 0 0 40px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    box-shadow: none;
+    color: #A9A19C;
+    cursor: pointer;
+    &:hover { color: #D8C5A2; background: rgba(166, 139, 91, 0.10); }
+    &:focus-visible { outline: 2px solid #D8BC7C; outline-offset: 1px; }
+    &[hidden] { display: none !important; }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .search-content .search-content__form.search-content__form--rounded { transition: none; }
+}
