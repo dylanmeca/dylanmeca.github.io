@@ -127,3 +127,36 @@
   font-style: normal;
   font-weight: bold;
 }
+
+/* Resultados de Lunr: jerarquía de un buscador web, sin pestañas ni filtros. */
+.search-content .search-results-modern {
+  max-width: 800px;
+  color: #D6D0CB;
+  font-family: "Cormorant Garamond", Georgia, serif;
+
+  .results__found { margin: 0.65rem 0 1.25rem; color: #A9A19C; font-size: 0.82rem; }
+  .search-hit { margin: 0 0 1.65rem; min-width: 0; }
+  .search-hit__meta { display: flex; align-items: center; gap: 0.55rem; margin-bottom: 0.35rem; }
+  .search-hit__favicon { flex: 0 0 32px; width: 32px; height: 32px; border-radius: 50%; background: #30251f; object-fit: contain; }
+  .search-hit__site { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
+  .search-hit__name { color: #D6D0CB; font-size: 0.88rem; }
+  .search-hit__url { color: #A9A19C; font-size: 0.76rem; overflow-wrap: anywhere; }
+  .search-hit__title { margin: 0 0 0.32rem; font: 600 1.08rem/1.35 "Cinzel", Georgia, serif; text-transform: none; overflow-wrap: anywhere; }
+  .search-hit__title a { color: #D8C5A2; text-decoration: none; }
+  .search-hit__title a:hover, .search-hit__title a:focus-visible { color: #D8BC7C; text-decoration: underline; text-underline-offset: 0.18em; }
+  .search-hit__title a:focus-visible { outline: 2px solid #D8BC7C; outline-offset: 3px; }
+  .search-hit__body { display: flex; align-items: flex-start; gap: 0.85rem; }
+  .search-hit__copy { flex: 1 1 auto; min-width: 0; }
+  .search-hit__excerpt { margin: 0; font-size: 1rem; line-height: 1.5; overflow-wrap: anywhere; }
+  .search-hit__date { color: #A9A19C; font-size: 0.88em; }
+  .search-hit__match { font-weight: 700; color: #F0EBE5; }
+  .search-hit__image { flex: 0 0 auto; width: 112px; height: 82px; object-fit: cover; border-radius: 8px; }
+  .search-hit__tags { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-top: 0.5rem; }
+  .search-hit__tag { border: 1px solid #55483b; border-radius: 999px; color: #D8C5A2; padding: 0.12rem 0.5rem; font-size: 0.75rem; line-height: 1.25; }
+  .search-hit__empty { color: #A9A19C; font-size: 1rem; }
+  @media (max-width: 480px) {
+    .search-hit__title { font-size: 1rem; }
+    .search-hit__image { width: 78px; height: 65px; }
+    .search-hit__body { gap: 0.6rem; }
+  }
+}
