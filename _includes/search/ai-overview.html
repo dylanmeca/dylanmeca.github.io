@@ -1,0 +1,26 @@
+<section class="ai-overview" id="ai-overview" hidden aria-labelledby="ai-overview-title"
+  data-min-length="{{ site.ai_search.minimum_query_length | default: 4 }}"
+  data-debounce="{{ site.ai_search.debounce_ms | default: 1200 }}"
+  data-max-sources="{{ site.ai_search.max_sources | default: 3 }}"
+  data-auto-download="{{ site.ai_search.auto_download | default: false, allow_false: true }}">
+  <div class="ai-overview__header">
+    <svg class="ai-overview__sparkle" viewBox="0 0 24 24" width="23" height="23" fill="currentColor" aria-hidden="true" focusable="false"><path d="M12 1c1.4 6 4.6 9.4 11 11-6.4 1.6-9.6 5-11 11C10.6 17 7.4 13.6 1 12 7.4 10.4 10.6 7 12 1Z"/></svg>
+    <h2 id="ai-overview-title">Visión general creada por IA</h2>
+    <button type="button" class="ai-overview__stop" hidden>Detener</button>
+  </div>
+  <div class="ai-overview__status" role="status" aria-live="polite" aria-atomic="true"></div>
+  <progress class="ai-overview__progress" aria-label="Descarga del modelo de IA" max="100" hidden></progress>
+  <button type="button" class="ai-overview__start" hidden>Activar IA local</button>
+  <div class="ai-overview__layout" hidden>
+    <div class="ai-overview__answer-wrap">
+      <div id="ai-overview-answer" class="ai-overview__answer" tabindex="-1"></div>
+      <button type="button" class="ai-overview__expand" aria-controls="ai-overview-answer" aria-expanded="false" hidden>
+        <span>Mostrar más</span><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+      </button>
+    </div>
+    <aside class="ai-overview__sources" aria-label="Fuentes consultadas" hidden>
+      <h3>Fuentes del blog</h3><div class="ai-overview__source-list"></div>
+    </aside>
+  </div>
+  <p class="ai-overview__note">IA local · Sin enviar tu consulta a una API de IA. Verifica la respuesta en las fuentes.</p>
+</section>

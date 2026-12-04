@@ -9,3 +9,7 @@
 <script src="{{ '/assets/js/lunr/lunr.min.js' | relative_url }}"></script>
 <script src="{{ '/assets/js/lunr/lunr-store.js' | relative_url }}"></script>
 <script src="{{ '/assets/js/lunr/lunr-' | append: lang | append: '.js' | relative_url }}"></script>
+
+{% if site.ai_search.enabled %}
+<script type="module" src="{{ '/assets/js/ai-search.js' | relative_url }}"></script>
+{% endif %}
