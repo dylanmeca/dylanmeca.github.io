@@ -22,10 +22,13 @@
   &__header h2 { margin: 0; font: 600 0.86rem/1.4 "Cinzel", Georgia, serif; color: var(--ai-gold); }
   &__status { font-size: 0.9rem; color: var(--ai-muted); margin-bottom: 0.35rem; }
   &__status:empty { display: none; }
-  &__progress { display: block; width: 100%; max-width: 28rem; height: 0.45rem; accent-color: var(--ai-accent); margin: 0.45rem 0 0.8rem; }
   &__layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; align-items: start; }
   &__answer-wrap, &__sources { min-width: 0; }
   &__answer { white-space: pre-wrap; position: relative; }
+  &__answer p, &__answer ul, &__answer ol { margin: 0 0 0.65em; }
+  &__answer ul, &__answer ol { padding-left: 1.3em; }
+  &__answer h3 { font: 700 1em/1.4 "Cormorant Garamond", Georgia, serif; color: var(--ai-gold); margin: 0.5em 0; }
+  &__answer code { overflow-wrap: anywhere; }
   &__answer.is-collapsed { max-height: 12rem; overflow: hidden; mask-image: linear-gradient(#000 75%, transparent); }
   &__sources { border: 1px solid var(--ai-line); border-radius: 0.85rem; padding: 0.75rem 0.85rem; }
   &__sources h3 { font: 600 0.72rem/1.35 "Cinzel", Georgia, serif; color: var(--ai-muted); margin: 0 0 0.55rem; }
