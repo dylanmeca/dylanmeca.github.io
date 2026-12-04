@@ -1,160 +1,155 @@
-/* UI independiente de Lunr. No modifica la consulta ni #results. */
+/* Vista general remota, independiente de Lunr y de #results. Sin modelos locales. */
 const panel = document.getElementById('ai-overview');
 const input = panel?.closest('.search-content__inner-wrap')?.querySelector('input#search');
+const norm = s => String(s ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+const stop = new Set('como que cual cuales quien donde cuando para por con sin una uno unos unas los las del de al el la es son se un en y o a mi me su sus tu tus lo le les hay puedo puedes hacer saber sobre quiero aprender necesito explica explicar dime blog informacion desde acerca'.split(' '));
+const tokens = s => (norm(s).match(/[\p{L}\p{N}]+/gu) || []).filter(t => t.length > 1 && !stop.has(t));
+const stem = t => t.length > 5 ? t.replace(/(?:es|s)$/,'') : t;
+const words = s => tokens(s).map(stem);
+function clean(s) {
+  return String(s ?? '').replace(/&(?:nbsp|amp|quot|lt|gt|apos|#39);/g, x => ({'&nbsp;':' ','&amp;':'&','&quot;':'"','&lt;':'<','&gt;':'>','&apos;':"'",'&#39;':"'"}[x])).replace(/\s+/g,' ').trim();
+}
+function selectSources(query, docs, maxSources) {
+  const q = [...new Set(words(query))];
+  if (!q.length) return [];
+  const ranked = [];
+  for (const doc of docs) {
+    if (!doc?.ai_source || !doc.excerpt || !doc.title || !doc.url) continue;
+    const title = clean(doc.title), text = clean(doc.excerpt), titleWords = new Set(words(title));
+    const raw = text.split(' '), pieces = [];
+    for (let i = 0; i < raw.length; i += 120) {
+      const excerpt = raw.slice(i, i + 160).join(' '), contentWords = new Set(words(excerpt));
+      const titleHits = q.filter(t => titleWords.has(t)).length;
+      const bodyHits = q.filter(t => contentWords.has(t)).length;
+      const hits = q.filter(t => titleWords.has(t) || contentWords.has(t)).length;
+      if (hits >= Math.max(1, Math.ceil(q.length * 0.4))) {
+        pieces.push({excerpt, score: (3 * titleHits + 2 * bodyHits + hits) / q.length});
+      }
+      if (i + 160 >= raw.length) break;
+    }
+    pieces.sort((a,b) => b.score - a.score);
+    if (pieces.length) ranked.push({title, url:doc.url, excerpt:pieces[0].excerpt, context:pieces.slice(0,2).map(p=>p.excerpt).join('\n…\n'), score:pieces[0].score});
+  }
+  ranked.sort((a,b) => b.score-a.score);
+  const best = ranked[0]?.score || 0;
+  return ranked.filter(s => s.score >= best * 0.45).slice(0,maxSources);
+}
+// Renderizado limitado de Markdown. Nunca se interpreta HTML del modelo.
+function inline(parent, text) {
+  const re = /(\*\*([^*\n]+)\*\*|`([^`\n]+)`|\*([^*\n]+)\*)/g;
+  let last=0;
+  for (const m of text.matchAll(re)) {
+    parent.append(document.createTextNode(text.slice(last,m.index)));
+    const el=document.createElement(m[2] ? 'strong' : m[3] ? 'code' : 'em');
+    el.textContent=m[2] ?? m[3] ?? m[4]; parent.append(el); last=m.index+m[0].length;
+  }
+  parent.append(document.createTextNode(text.slice(last)));
+}
+function renderMarkdown(parent, text) {
+  parent.replaceChildren(); let list=null;
+  for (const raw of text.split(/\r?\n/)) {
+    const line=raw.trim(); if (!line) { list=null; continue; }
+    const bullet=line.match(/^(?:([-*+])\s+|(\d+)\.\s+)(.+)$/);
+    if (bullet) {
+      const tag=bullet[1]?'UL':'OL';
+      if (!list || list.tagName!==tag) { list=document.createElement(tag.toLowerCase()); parent.append(list); }
+      const li=document.createElement('li'); inline(li,bullet[3]); list.append(li); continue;
+    }
+    list=null;
+    const heading=line.match(/^#{1,6}\s+(.+)$/);
+    const el=document.createElement(heading?'h3':'p'); inline(el,heading?heading[1]:line); parent.append(el);
+  }
+}
 if (panel && input) init(panel, input);
-
 function init(panel, input) {
   const pick = name => panel.querySelector(`.ai-overview__${name}`);
-  const ui = Object.fromEntries(['status','progress','start','stop','layout','answer','sources','source-list','expand','note'].map(n => [n, pick(n)]));
-  const title = panel.querySelector('h2');
+  const ui = Object.fromEntries(['status','start','stop','layout','answer','sources','source-list','expand','note'].map(n=>[n,pick(n)]));
   const minLength = Math.max(4, Number(panel.dataset.minLength) || 4);
-  const debounce = Math.max(300, Number(panel.dataset.debounce) || 1200);
+  const debounce = Math.max(750, Number(panel.dataset.debounce) || 1500);
   const maxSources = Math.min(5, Math.max(1, Number(panel.dataset.maxSources) || 3));
-  const limited = () => navigator.connection?.saveData || /(^|-)2g$|^3g$/.test(navigator.connection?.effectiveType || '') || (navigator.deviceMemory && navigator.deviceMemory <= 4) || matchMedia('(pointer: coarse)').matches;
-  let permitted = panel.dataset.autoDownload === 'true' && !limited();
-  let worker, timer, watchdog, revision = 0, active = 0, lastQuery = '', stopped = false, composing = false, visible = true;
-  const cache = new Map();
+  const endpoint = panel.dataset.endpoint;
   const overlay = panel.closest('.search-content');
   const isOpen = () => !overlay || overlay.classList.contains('is--visible');
-  const normalNote = 'IA local · Sin enviar tu consulta a una API de IA. Verifica la respuesta en las fuentes.';
-  const query = () => input.value.trim().replace(/\s+/g, ' ').slice(0, 400);
+  const query = () => input.value.trim().replace(/\s+/g,' ').slice(0,300);
   const valid = q => (q.match(/[\p{L}\p{N}]/gu) || []).length >= minLength;
-
+  const cache = new Map(); // No se conservan consultas en disco.
+  let timer, controller, revision=0, lastQuery='', composing=false, visible=isOpen();
+  function busy(on) { panel.classList.toggle('is-busy',on); ui.stop.hidden=!on; }
+  function state(message,retry=false) { ui.status.textContent=message; ui.start.hidden=!retry; }
   function clearAnswer() {
-    ui.layout.hidden = true; ui.sources.hidden = true;
-    ui.layout.classList.remove('has-sources');
-    ui.answer.textContent = ''; ui['source-list'].replaceChildren();
-    ui.expand.hidden = true; ui.answer.classList.remove('is-collapsed');
-    ui.expand.setAttribute('aria-expanded', 'false'); ui.expand.querySelector('span').textContent = 'Mostrar más';
+    ui.layout.hidden=true; ui.sources.hidden=true; ui.layout.classList.remove('has-sources');
+    ui.answer.replaceChildren(); ui['source-list'].replaceChildren(); ui.expand.hidden=true;
+    ui.answer.classList.remove('is-collapsed'); ui.expand.setAttribute('aria-expanded','false');
+    ui.expand.querySelector('span').textContent='Mostrar más';
   }
-  function busy(on) {
-    panel.classList.toggle('is-busy', on);
-    ui.stop.hidden = !on;
-    if (!on) ui.progress.hidden = true;
+  function cancel() { clearTimeout(timer); revision++; controller?.abort(); controller=undefined; busy(false); }
+  function reset() { clearAnswer(); panel.hidden=true; state(''); }
+  function safeUrl(value) {
+    try { const u=new URL(value,location.href); return u.origin===location.origin && /^https?:$/.test(u.protocol)?u.href:null; } catch { return null; }
   }
-  function cancel(terminate = false) {
-    clearTimeout(timer); clearTimeout(watchdog); revision++; active = 0;
-    if (worker) {
-      if (terminate) { worker.terminate(); worker = undefined; }
-      else worker.postMessage({ type: 'cancel', id: revision });
-    }
-    busy(false);
-  }
-  function state(message, showStart = false) {
-    ui.status.textContent = message; ui.start.hidden = !showStart;
-  }
-  function reset() {
-    clearAnswer(); panel.hidden = true; state('');
-    title.textContent = 'Visión general creada por IA'; ui.note.textContent = normalNote;
-  }
-  function safeUrl(url) {
-    try { const u = new URL(url, location.href); return u.origin === location.origin && /^https?:$/.test(u.protocol) ? u.href : null; } catch { return null; }
+  function updateExpand() {
+    if (ui.layout.hidden || panel.hidden || !isOpen() || ui.expand.getAttribute('aria-expanded')==='true') return;
+    ui.answer.classList.add('is-collapsed');
+    const overflow=ui.answer.scrollHeight>ui.answer.clientHeight+2;
+    ui.expand.hidden=!overflow; if(!overflow) ui.answer.classList.remove('is-collapsed');
   }
   function render(data) {
-    busy(false); clearAnswer(); state('');
-    if (data.kind === 'none') {
-      title.textContent = 'Visión general creada por IA';
-      state('No encontré información suficientemente relacionada en las publicaciones del blog.');
-      return;
-    }
-    title.textContent = data.kind === 'generated' ? 'Visión general creada por IA' : 'Fragmentos relacionados del blog';
-    if (data.kind !== 'generated') state(data.message || 'No se pudo generar una respuesta. Se muestran fragmentos originales.');
-    ui.note.textContent = data.kind === 'generated' ? normalNote : 'Fragmentos del contenido original; no constituyen una respuesta generada.';
-    ui.answer.textContent = data.answer;
-    for (const [i, source] of (data.sources || []).entries()) {
-      const url = safeUrl(source.url); if (!url) continue;
-      const link = document.createElement('a'); link.href = url; link.className = 'ai-overview__source';
-      for (const [cls, text] of [['domain', `[${i+1}] ${location.hostname}`], ['title', source.title], ['excerpt', source.excerpt.length > 165 ? source.excerpt.slice(0, 162).trimEnd() + '…' : source.excerpt]]) {
-        const span = document.createElement('span'); span.className = `ai-overview__source-${cls}`; span.textContent = text; link.append(span);
+    busy(false); clearAnswer(); state(''); renderMarkdown(ui.answer,data.answer);
+    for (const [i,s] of data.sources.entries()) {
+      const url=safeUrl(s.url); if(!url) continue;
+      const link=document.createElement('a'); link.href=url; link.className='ai-overview__source';
+      for (const [cls,text] of [['domain',`[${i+1}] ${location.hostname}`],['title',s.title],['excerpt',s.excerpt.length>165?s.excerpt.slice(0,162).trimEnd()+'…':s.excerpt]]) {
+        const span=document.createElement('span'); span.className=`ai-overview__source-${cls}`; span.textContent=text; link.append(span);
       }
       ui['source-list'].append(link);
     }
-    ui.sources.hidden = !ui['source-list'].children.length;
-    ui.layout.classList.toggle('has-sources', !ui.sources.hidden);
-    ui.layout.hidden = false;
+    ui.sources.hidden=!ui['source-list'].children.length;
+    ui.layout.classList.toggle('has-sources',!ui.sources.hidden); ui.layout.hidden=false;
     requestAnimationFrame(updateExpand);
   }
-  function updateExpand() {
-    if (ui.layout.hidden || panel.hidden || !isOpen()) return;
-    if (ui.expand.getAttribute('aria-expanded') === 'true') return;
-    ui.answer.classList.add('is-collapsed');
-    const overflow = ui.answer.scrollHeight > ui.answer.clientHeight + 2;
-    ui.expand.hidden = !overflow;
-    if (!overflow) ui.answer.classList.remove('is-collapsed');
-  }
-  function fail(message) {
-    cancel(true); clearAnswer(); state(message, true);
-  }
-  function ensureWorker() {
-    if (worker) return;
-    worker = new Worker(new URL('./ai-worker.js', import.meta.url), { type: 'module' });
-    worker.onmessage = ({data}) => {
-      if (data.id !== active || !active || !isOpen()) return;
-      if (data.type === 'status') {
-        state(data.message);
-        ui.progress.hidden = !data.download;
-        if (data.download) {
-          if (Number.isFinite(data.progress)) ui.progress.value = Math.max(0, Math.min(100, data.progress));
-          else ui.progress.removeAttribute('value');
-        }
-      } else if (data.type === 'result') {
-        clearTimeout(watchdog); active = 0;
-        if (data.kind === 'generated' || data.kind === 'none') {
-          cache.set(lastQuery, data); if (cache.size > 20) cache.delete(cache.keys().next().value);
-        }
-        render(data);
-      } else if (data.type === 'error') fail('No se pudo ejecutar la IA local. Puedes reintentar; los resultados normales siguen disponibles.');
-    };
-    worker.onerror = e => { e.preventDefault(); if (active) fail('La IA local no está disponible en este navegador. Puedes reintentar.'); };
-    worker.onmessageerror = () => { if (active) fail('No se pudo comunicar con la IA local. Puedes reintentar.'); };
-  }
-  function run(q) {
-    if (!isOpen() || q !== query() || !valid(q) || stopped) return;
-    if (cache.has(q)) { render(cache.get(q)); return; }
-    if (!permitted) {
-      state('La IA se ejecuta en tu dispositivo. La primera descarga puede superar los 600 MB; actívala si deseas continuar.', true); return;
-    }
-    if (!Array.isArray(window.store) || !window.store.some(d => d?.ai_source && d.excerpt)) { state('No hay publicaciones disponibles para la IA.'); return; }
-    if (!('Worker' in window)) { state('Este navegador no admite la IA local.'); return; }
+  async function run(q) {
+    if (!isOpen() || q!==query() || !valid(q)) return;
+    const sources=selectSources(q,Array.isArray(window.store)?window.store:[],maxSources).filter(s=>safeUrl(s.url));
+    if (!sources.length) { reset(); return; }
+    const context=sources.map((s,i)=>`[${i+1}] ${s.title}\n${s.context}`).join('\n\n').slice(0,10000);
+    const key=JSON.stringify([q,context]);
+    if(cache.has(key)) { render(cache.get(key)); return; }
+    const id=++revision, abort=new AbortController(); controller=abort;
+    let timedOut=false;
+    const timeout=setTimeout(()=>{timedOut=true;abort.abort();},45000);
+    busy(true); state('Generando una respuesta con IA…');
     try {
-      ensureWorker(); active = ++revision;
-      busy(true); state('Preparando IA local… La primera descarga puede superar los 600 MB.');
-      worker.postMessage({type:'search', id:active, query:q, maxSources, documents:window.store.filter(d => d?.ai_source && d.excerpt).map(d => ({title:d.title, text:d.excerpt, url:d.url}))});
-      watchdog = setTimeout(() => fail('La IA tardó demasiado. Puedes reintentar o continuar con la búsqueda normal.'), 600000);
-    } catch { fail('No se pudo iniciar la IA local. Puedes reintentar.'); }
+      const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},credentials:'omit',body:JSON.stringify({query:q,context}),signal:abort.signal});
+      if (id!==revision || !isOpen()) return;
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data=await response.json();
+      if (id!==revision || !isOpen()) return;
+      if(typeof data.answer!=='string' || !data.answer.trim()) throw new Error('Respuesta vacía');
+      const result={answer:data.answer.trim().slice(0,12000),sources};
+      cache.set(key,result); if(cache.size>25) cache.delete(cache.keys().next().value);
+      render(result);
+    } catch(error) {
+      if (id!==revision || !isOpen()) return;
+      clearAnswer(); state(timedOut?'La IA tardó demasiado. Los resultados normales siguen disponibles.':'La IA no está disponible temporalmente. Los resultados normales siguen disponibles.',true);
+      busy(false);
+    } finally { clearTimeout(timeout); if(id===revision) controller=undefined; }
   }
-  function schedule(force = false) {
-    if (composing || !isOpen()) return;
-    const q = query();
-    if (!force && q === lastQuery) return;
-    cancel(); lastQuery = q; stopped = false; reset();
-    if (!valid(q)) return;
-    panel.hidden = false;
-    if (!permitted) { run(q); return; }
-    state('Preparando visión general…'); timer = setTimeout(() => run(q), force ? 0 : debounce);
+  function schedule(force=false) {
+    if(composing || !isOpen()) return;
+    const q=query(); if(!force && q===lastQuery) return;
+    cancel(); lastQuery=q; reset(); if(!valid(q)) return;
+    // No enviar solicitudes sin fuentes relevantes ni consultas demasiado cortas.
+    panel.hidden=false; state('Preparando visión general…');
+    timer=setTimeout(()=>void run(q),force?0:debounce);
   }
-  input.addEventListener('input', () => schedule());
-  input.addEventListener('keyup', () => schedule());
-  input.addEventListener('compositionstart', () => { composing = true; cancel(); });
-  input.addEventListener('compositionend', () => { composing = false; schedule(true); });
-  ui.start.addEventListener('click', () => { permitted = true; schedule(true); });
-  ui.stop.addEventListener('click', () => { cancel(true); stopped = true; state('IA detenida. Puedes reactivarla cuando quieras.', true); });
-  ui.expand.addEventListener('click', () => {
-    const expanded = ui.expand.getAttribute('aria-expanded') === 'true';
-    ui.expand.setAttribute('aria-expanded', String(!expanded));
-    ui.answer.classList.toggle('is-collapsed', expanded);
-    ui.expand.querySelector('span').textContent = expanded ? 'Mostrar más' : 'Mostrar menos';
-  });
-  window.addEventListener('resize', updateExpand);
-  if (overlay) {
-    visible = isOpen();
-    new MutationObserver(() => {
-      const open = isOpen(); if (open === visible) return; visible = open;
-      if (!open) { cancel(); lastQuery = ''; reset(); }
-      else schedule(true);
-    }).observe(overlay, {attributes:true, attributeFilter:['class']});
-  }
-  window.addEventListener('pagehide', () => cancel(true));
-  window.addEventListener('pageshow', e => { if (e.persisted && isOpen()) schedule(true); });
-  if (isOpen()) schedule(true);
+  input.addEventListener('input',()=>schedule()); input.addEventListener('keyup',()=>schedule());
+  input.addEventListener('compositionstart',()=>{composing=true;cancel();});
+  input.addEventListener('compositionend',()=>{composing=false;schedule(true);});
+  ui.start.addEventListener('click',()=>schedule(true));
+  ui.stop.addEventListener('click',()=>{cancel();clearAnswer();state('IA detenida.',true);});
+  ui.expand.addEventListener('click',()=>{const expanded=ui.expand.getAttribute('aria-expanded')==='true';ui.expand.setAttribute('aria-expanded',String(!expanded));ui.answer.classList.toggle('is-collapsed',expanded);ui.expand.querySelector('span').textContent=expanded?'Mostrar más':'Mostrar menos';});
+  window.addEventListener('resize',updateExpand);
+  if(overlay) new MutationObserver(()=>{const open=isOpen();if(open===visible)return;visible=open;if(!open){cancel();lastQuery='';reset();}else schedule(true);}).observe(overlay,{attributes:true,attributeFilter:['class']});
+  window.addEventListener('pagehide',cancel); window.addEventListener('pageshow',e=>{if(e.persisted&&isOpen())schedule(true);});
+  if(isOpen())schedule(true);
 }
