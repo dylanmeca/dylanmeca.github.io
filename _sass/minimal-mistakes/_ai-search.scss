@@ -48,7 +48,6 @@
   &__stop { margin-inline-start: auto; font-size: 0.75rem; }
   &__expand { display: flex; align-items: center; justify-content: center; gap: 0.4rem; width: 100%; margin-top: 0.6rem; }
   &__expand[aria-expanded="true"] svg { transform: rotate(180deg); }
-  &__note { font-size: 0.72rem; color: var(--ai-muted); margin: 0.75rem 0 0; }
   &.is-busy &__sparkle { animation: ai-overview-pulse 1.4s ease-in-out infinite alternate; }
 }
 @media (min-width: 800px) {
