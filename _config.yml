@@ -73,6 +73,13 @@ search_full_content      : true # true, false (default)
 search_provider          : lunr # lunr (default), algolia, google
 lunr:
   search_within_pages    : true # true, false (default)
+# Vista general con IA local (no requiere API ni servidor).
+ai_search:
+  enabled: true
+  minimum_query_length: 4
+  debounce_ms: 1200
+  max_sources: 3
+  auto_download: true # En conexiones limitadas o móviles se solicita permiso.
 algolia:
   application_id         : # YOUR_APPLICATION_ID
   index_name             : # YOUR_INDEX_NAME
