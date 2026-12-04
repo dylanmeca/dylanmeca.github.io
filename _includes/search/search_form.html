@@ -3,11 +3,19 @@
   {%- assign search_provider = site.search_provider | default: "lunr" -%}
   {%- case search_provider -%}
   {%- when "lunr" -%}
-  <form class="search-content__form" onkeydown="return event.key != 'Enter';" role="search">
+  <form class="search-content__form search-content__form--rounded" onsubmit="return false;" role="search">
     <label class="sr-only" for="search">
       {{ site.data.ui-text[locale].search_label_text | default: 'Enter your search term...' }}
     </label>
+    <svg class="search-field__icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false">
+      <circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/>
+    </svg>
     <input type="search" id="search" class="search-input" tabindex="-1" placeholder="{{ site.data.ui-text[locale].search_placeholder_text | default: 'Enter your search term...' }}" />
+    <button type="button" class="search-field__clear" aria-label="Limpiar búsqueda" title="Limpiar búsqueda" hidden>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false">
+        <path d="m6 6 12 12M18 6 6 18"/>
+      </svg>
+    </button>
   </form>
   {% if site.ai_search.enabled %}{% include search/ai-overview.html %}{% endif %}
   <div id="results" class="results"></div>
