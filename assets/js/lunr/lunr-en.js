@@ -7,21 +7,201 @@ layout: none
   const docs = Array.isArray(window.store) ? window.store : [];
   const siteName = {{ site.title | default: 'Blog' | jsonify }};
   const favicon = {{ '/favicon.ico' | relative_url | jsonify }};
-  const fold = value => String(value ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  // Un único índice para la búsqueda normal y la recuperación de contexto de IA.
+  const fold = value => String(value ?? '').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
   const words = value => fold(value).match(/[\p{L}\p{N}]+/gu) || [];
-  const normalize = value => words(Array.isArray(value) ? value.join(' ') : value).join(' ');
+  const normalize = value => words(decodeText(Array.isArray(value) ? value.join(' ') : value)).join(' ');
+  const stop = new Set(('a al algo ante aqui asi aun bajo cada casi como con contra cual cuales cuando cuanto ' +
+    'de del desde donde durante e el ella ellas ellos en entre era eran es esa esas ese esos esta estan estas este esto estos fue fueron ha han hasta hay ' +
+    'la las le les lo los mas me mi mis mucha mucho muy ni nos nuestra nuestro o otra otras otro otros para pero por porque que quien quienes ' +
+    'se sea segun ser si sido sin sobre son su sus te tiene tienen todo todos tu tus u un una unas uno unos y ya ' +
+    'puedo puedes podria podrias quiero quisiera dime explica explicar necesito deberia puedo hacer saber acerca blog relacion existe forma manera').split(' '));
+  const termsFor = value => [...new Set(words(value).filter(t => !stop.has(t) && (t.length > 1 || /[\p{N}]/u.test(t))))].slice(0, 24);
+  const fields = { excerpt: 10, description: 8, headings: 6, categories: 4, tags: 3, title: 2 };
   const index = lunr(function () {
     this.ref('id');
-    this.field('title', { boost: 8 });
-    this.field('categories', { boost: 4 });
-    this.field('tags', { boost: 4 });
-    this.field('excerpt');
-    // Spanish-friendly accent folding; avoid English-only stemming/stop words.
+    Object.entries(fields).forEach(([field, boost]) => this.field(field, { boost }));
     this.pipeline.reset();
     this.searchPipeline.reset();
-    docs.forEach((doc, id) => this.add({ id, title: normalize(doc.title),
-      categories: normalize(doc.categories), tags: normalize(doc.tags), excerpt: normalize(doc.excerpt) }));
+    docs.forEach((doc, id) => this.add({ id, ...Object.fromEntries(Object.keys(fields).map(f => [f, normalize(doc[f])])) }));
   });
+  // Equivalencias pequeñas y deliberadas; nunca se modifica la pregunta original.
+  const equivalences = [
+    ['aprender','aprendizaje','aprendiendo','aprendo','aprende'],
+    ['programar','programacion','programando','programador','programadores'],
+    ['configurar','configuracion','configura','configurando'],
+    ['estadistica','estadisticas','estadistico','estadisticos','estadisticamente'],
+    ['matematica','matematicas','matematico','matematicos'],
+    ['individualidad','individual','individuales','individuo','individuos'],
+    ['escribir','escritura','escrito','escritos','escribe'],
+    ['claro','clara','claridad','claramente'],
+    ['instalar','instalacion','instalando','instala'],
+    ['inteligencia artificial','ia','artificial intelligence'],
+    ['aprendizaje automatico','machine learning']
+  ];
+  const hasTerm = t => Object.prototype.hasOwnProperty.call(index.invertedIndex, t);
+  function frequency(t) {
+    const posting = index.invertedIndex[t];
+    if (!posting) return 0;
+    return new Set(Object.keys(fields).flatMap(f => Object.keys(posting[f] || {}))).size;
+  }
+  function forms(t) {
+    if (t.length < 4) return [];
+    const variants = [t+'s', t+'es'];
+    if (t.endsWith('s')) variants.push(t.slice(0,-1));
+    if (t.endsWith('es')) variants.push(t.slice(0,-2));
+    return variants.filter(v => v.length >= 3 && hasTerm(v));
+  }
+  const expansionCache = new Map();
+  function expandTerm(t, allowPrefix) {
+    const key = `${t}:${allowPrefix}`;
+    if (expansionCache.has(key)) return new Map(expansionCache.get(key));
+    const out = new Map();
+    const add = (term, weight) => { if (hasTerm(term)) out.set(term, Math.max(out.get(term)||0,weight)); };
+    add(t, 1);
+    forms(t).forEach(v => add(v, .8));
+    for (const group of equivalences) if (group.includes(t)) {
+      group.filter(v => !v.includes(' ')).forEach(v => add(v, .72));
+    }
+    // Completar una palabra parcial solo al final de la consulta normal.
+    if (!out.size && allowPrefix && t.length >= 4) {
+      const completions = index.tokenSet.intersect(lunr.TokenSet.fromString(t+'*')).toArray();
+      completions.sort((a,b) => a.length-b.length || frequency(b)-frequency(a));
+      completions.slice(0,4).forEach(v => add(v,.55));
+    }
+    // Buscar correcciones reales en el vocabulario, no en un diccionario externo.
+    if (!out.size && t.length >= 5 && !/\d/u.test(t)) {
+      let candidates = index.tokenSet.intersect(lunr.TokenSet.fromFuzzyString(t,1)).toArray();
+      if (!candidates.length && t.length >= 6) {
+        candidates = index.tokenSet.intersect(lunr.TokenSet.fromFuzzyString(t,2)).toArray()
+          .filter(v => (t.length >= 8 && v.slice(0,2) === t.slice(0,2)) ||
+            (v[0] === t[0] && [...v].sort().join('') === [...t].sort().join('')));
+        candidates.sort((a,b) => frequency(b)-frequency(a) || Math.abs(a.length-t.length)-Math.abs(b.length-t.length));
+        candidates.slice(0,2).forEach(v => add(v,.36));
+      } else {
+        candidates.sort((a,b) => Math.abs(a.length-t.length)-Math.abs(b.length-t.length) || frequency(b)-frequency(a));
+        candidates.slice(0,3).forEach(v => add(v,.66));
+      }
+    }
+    if (expansionCache.size >= 256) expansionCache.clear();
+    expansionCache.set(key,[...out]);
+    return out;
+  }
+  function searchTerms(query, { partial=false, exactTitle=false } = {}) {
+    const original = termsFor(query);
+    const groups = original.map((t,i) => ({term:t, variants:expandTerm(t, partial && i===original.length-1)}));
+    const normalizedQuery = words(query).join(' ');
+    // Las equivalencias de varias palabras se expanden juntas cuando aparece la frase.
+    for (const group of equivalences.filter(g => g.some(v => v.includes(' ')))) {
+      const trigger = group.find(v => (` ${normalizedQuery} `).includes(` ${v} `));
+      if (!trigger) continue;
+      const triggerTerms = words(trigger);
+      const relevant = groups.find(g => triggerTerms.includes(g.term));
+      if (!relevant) continue;
+      for (const phrase of group) if (phrase !== trigger) {
+        // No expandir a vocablos genéricos si solo existe una parte de la frase.
+        const variants = words(phrase);
+        if (!variants.every(hasTerm)) continue;
+        variants.forEach(v => relevant.variants.set(v, Math.max(relevant.variants.get(v)||0,.55)));
+      }
+    }
+    const all = new Map();
+    for (const g of groups) for (const [v,w] of g.variants) all.set(v,Math.max(w,all.get(v)||0));
+    if (!all.size) return { hits:[], groups, terms:original };
+    for (const g of groups) {
+      const df = Math.max(1,...[...g.variants.keys()].map(frequency));
+      g.importance = 1 + Math.log((docs.length+1)/(df+1));
+    }
+    const hits = index.query(q => {
+      for (const [term,weight] of all) q.term(term,{boost:weight*10,usePipeline:false});
+    }).map(hit => {
+      const found = new Set(Object.keys(hit.matchData.metadata));
+      const covered = groups.filter(g => [...g.variants.keys()].some(v=>found.has(v)));
+      const coverage = covered.reduce((n,g)=>n+g.importance*Math.max(...[...g.variants].filter(([v])=>found.has(v)).map(([,w])=>w)),0);
+      return { ...hit, coverage, covered:covered.map(g=>g.term), exactTitle:exactTitle && normalize(docs[hit.ref]?.title)===normalizedQuery };
+    });
+    hits.sort((a,b)=>Number(b.exactTitle)-Number(a.exactTitle) || b.score*(1+.15*b.coverage)-a.score*(1+.15*a.coverage));
+    return { hits, groups, terms:[...new Set([...original,...all.keys()])] };
+  }
+  // Mantener párrafos y líneas de código como unidades; limitar fragmentos largos.
+  function passages(value) {
+    const blocks=String(value??'').split(/\n+/).map(decodeText).filter(Boolean);
+    const out=[];
+    let buffer='';
+    function flush(){if(buffer){out.push(buffer);buffer='';}}
+    for (const block of blocks) {
+      if (block.length>1050) {
+        flush();
+        let remaining=block;
+        while(remaining.length>1050) {
+          let end=remaining.lastIndexOf(' ',1050);
+          if(end<500) end=1050;
+          out.push(remaining.slice(0,end).trim());
+          remaining=remaining.slice(end).trim();
+        }
+        buffer=remaining;
+      } else if (buffer && buffer.length+block.length+1>1050) { flush(); buffer=block; }
+      else buffer+=(buffer?'\n':'')+block;
+    }
+    flush(); return out;
+  }
+  function scorePassage(text,groups) {
+    const bag=new Set(words(text));
+    const matches=new Map();
+    for(const g of groups) {
+      let strength=0;
+      for(const [v,w] of g.variants) if(bag.has(v)) strength=Math.max(strength,w);
+      if(strength) matches.set(g.term,strength*g.importance);
+    }
+    return {matches, score:[...matches.values()].reduce((a,b)=>a+b,0)};
+  }
+  function selectSources(query,maxSources=3) {
+    const {hits,groups}=searchTerms(query);
+    const candidates=[];
+    for(const hit of hits) {
+      const doc=docs[hit.ref];
+      if(!doc?.ai_source || !doc.excerpt || !doc.title || !doc.url) continue;
+      const parts=passages(doc.excerpt).map((text,i)=>({text,i,...scorePassage(text,groups)}));
+      if(!parts.length) continue;
+      const evidence=parts.filter(p=>p.score>0).sort((a,b)=>b.score-a.score||a.i-b.i);
+      // Los metadatos pueden localizar el artículo; el contexto siempre procede de su texto.
+      const covered=new Set([...hit.covered,...evidence.flatMap(p=>[...p.matches.keys()])]);
+      const best=evidence[0]?.score||0;
+      if(!best && hit.coverage<.8) continue;
+      candidates.push({doc,hit,covered,best,parts:evidence.length?evidence:[parts[0]],rank:hit.score*(1+.15*hit.coverage)});
+    }
+    if(!candidates.length) return [];
+    const limit=Math.min(5,Math.max(1,maxSources));
+    const highest=Math.max(...candidates.map(c=>c.rank),.001);
+    const bestPassage=Math.max(...candidates.map(c=>c.best),1);
+    const selected=[], seen=new Set();
+    while(candidates.length && selected.length<limit) {
+      const value=c=>.5*c.rank/highest+.25*c.best/bestPassage+.9*[...c.covered].filter(t=>!seen.has(t)).length/Math.max(1,groups.length);
+      candidates.sort((a,b)=>value(b)-value(a));
+      const c=candidates.shift();
+      // Descartar coincidencias marginales si no aportan otro concepto de la pregunta.
+      if(selected.length && c.rank<highest*.12 && ![...c.covered].some(t=>!seen.has(t))) continue;
+      selected.push(c); c.covered.forEach(t=>seen.add(t));
+    }
+    const budget=Math.floor((7600-selected.reduce((n,c)=>n+decodeText(c.doc.title).length+16,0))/selected.length);
+    return selected.map(c=>{
+      const chosen=[], used=new Set(); let remaining=Math.max(0,budget);
+      const candidates=c.parts.slice();
+      while(candidates.length && remaining>100 && chosen.length<4) {
+        const value=p=>p.score+1.3*[...p.matches.entries()].filter(([t])=>!used.has(t)).reduce((n,[,v])=>n+v,0);
+        candidates.sort((a,b)=>value(b)-value(a)||a.i-b.i);
+        const p=candidates.shift();
+        if(chosen.some(q=>normalize(q.text)===normalize(p.text))) continue;
+        if(p.text.length>remaining) continue;
+        chosen.push(p); remaining-=p.text.length+5; p.matches.forEach((_,t)=>used.add(t));
+      }
+      if(!chosen.length) chosen.push({...c.parts[0],text:c.parts[0].text.slice(0,Math.max(0,budget))});
+      const excerpt=chosen[0].text;
+      chosen.sort((a,b)=>a.i-b.i);
+      return {title:decodeText(c.doc.title),url:c.doc.url,excerpt,context:chosen.map(p=>p.text).join('\n…\n')};
+    });
+  }
+  window.dylanMecaSearch = Object.freeze({ search:searchTerms, selectSources });
   const el = (tag, cls, text) => {
     const node = document.createElement(tag);
     if (cls) node.className = cls;
@@ -128,15 +308,10 @@ layout: none
       const value = input.value.trim();
       if (previous === value) return;
       previous = value;
-      const terms = [...new Set(words(value))].slice(0, 20);
       results.replaceChildren();
-      if (!terms.length) return;
+      if (!value) return;
       const started = performance.now();
-      const hits = index.query(q => terms.forEach(term => {
-        q.term(term, { boost: 10, usePipeline: false });
-        q.term(term, { boost: 2, usePipeline: false, wildcard: lunr.Query.wildcard.TRAILING });
-        if (term.length >= 4) q.term(term, { boost: 0.3, usePipeline: false, editDistance: 1 });
-      }));
+      const { hits, terms } = searchTerms(value, {partial:true, exactTitle:true});
       const elapsed = (performance.now() - started) / 1000;
       const rendered = hits.map(hit => renderHit(docs[hit.ref], terms)).filter(Boolean);
       const count = el('p', 'results__found', `${rendered.length} ${rendered.length === 1 ? 'resultado encontrado' : 'resultados encontrados'} · ${elapsed.toLocaleString('es', {minimumFractionDigits:3,maximumFractionDigits:3})} s`);
