@@ -1,4 +1,5 @@
 /* Vista general remota, independiente de Lunr y de #results. Sin modelos locales. */
+const TURNSTILE_SITE_KEY = '0x4AAAAAAGvbB6P2S6lmXu8P';
 const panel = document.getElementById('ai-overview');
 const input = panel?.closest('.search-content__inner-wrap')?.querySelector('input#search');
 const norm = s => String(s ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
@@ -107,6 +108,70 @@ function init(panel, input) {
     ui.layout.classList.toggle('has-sources',!ui.sources.hidden); ui.layout.hidden=false;
     requestAnimationFrame(updateExpand);
   }
+  let turnstileLoader;
+  function loadTurnstile() {
+    if (window.turnstile) {
+      return new Promise(resolve => window.turnstile.ready(() => resolve(window.turnstile)));
+    }
+    if (!turnstileLoader) {
+      turnstileLoader = new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+        script.async = true;
+        script.onload = () => {
+          if (!window.turnstile) {
+            script.remove(); turnstileLoader = undefined;
+            reject(new Error('Turnstile no disponible')); return;
+          }
+          window.turnstile.ready(() => resolve(window.turnstile));
+        };
+        script.onerror = () => {
+          script.remove(); turnstileLoader = undefined;
+          reject(new Error('Turnstile no disponible'));
+        };
+        document.head.appendChild(script);
+      });
+    }
+    return turnstileLoader;
+  }
+  function verifyTurnstile(signal) {
+    return new Promise((resolve, reject) => {
+      let widget, api, finished = false;
+      const container = document.createElement('div');
+      ui.status.after(container);
+      function finish(error, token) {
+        if (finished) return;
+        finished = true;
+        signal.removeEventListener('abort', onAbort);
+        try { if (widget != null) api.remove(widget); }
+        catch (e) { console.warn('Turnstile cleanup', e); }
+        container.remove();
+        if (error) reject(error); else resolve(token);
+      }
+      function onAbort() { finish(new Error('Verificación cancelada')); }
+      if (signal.aborted) { onAbort(); return; }
+      signal.addEventListener('abort', onAbort, {once:true});
+      loadTurnstile().then(instance => {
+        if (finished) return;
+        api = instance;
+        widget = api.render(container, {
+          sitekey: TURNSTILE_SITE_KEY,
+          theme: 'dark',
+          language: 'es',
+          appearance: 'interaction-only',
+          execution: 'render',
+          action: 'ai_search',
+          retry: 'never',
+          'response-field': false,
+          callback: token => finish(null, token),
+          'error-callback': () => { finish(new Error('Verificación fallida')); return true; },
+          'expired-callback': () => finish(new Error('Verificación expirada')),
+          'timeout-callback': () => finish(new Error('Tiempo de verificación agotado'))
+        });
+        if (finished && widget != null) { try { api.remove(widget); } catch {} }
+      }).catch(error => finish(error));
+    });
+  }
   async function run(q) {
     if (!isOpen() || q!==query() || !valid(q)) return;
     const sources=selectSources(q,Array.isArray(window.store)?window.store:[],maxSources).filter(s=>safeUrl(s.url));
@@ -116,10 +181,16 @@ function init(panel, input) {
     if(cache.has(key)) { render(cache.get(key)); return; }
     const id=++revision, abort=new AbortController(); controller=abort;
     let timedOut=false;
-    const timeout=setTimeout(()=>{timedOut=true;abort.abort();},45000);
-    busy(true); state('Generando una respuesta con IA…');
+    let timeout=setTimeout(()=>{timedOut=true;abort.abort();},120000);
+    busy(true); state('Preparando búsqueda inteligente…');
     try {
-      const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},credentials:'omit',body:JSON.stringify({query:q,context}),signal:abort.signal});
+      const token=await verifyTurnstile(abort.signal);
+      if(id!==revision || !isOpen()) return;
+      if(abort.signal.aborted) throw new Error('Verificación cancelada');
+      clearTimeout(timeout);
+      timeout=setTimeout(()=>{timedOut=true;abort.abort();},45000);
+      state('Generando una respuesta con IA…');
+      const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},credentials:'omit',body:JSON.stringify({query:q,context,token}),signal:abort.signal});
       if (id!==revision || !isOpen()) return;
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data=await response.json();
