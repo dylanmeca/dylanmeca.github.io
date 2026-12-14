@@ -1,40 +1,7 @@
-/* Vista general remota, independiente de Lunr y de #results. Sin modelos locales. */
+/* Vista general remota: recuperación compartida con Lunr, sin modelos locales. */
 const TURNSTILE_SITE_KEY = '0x4AAAAAAGvbB6P2S6lmXu8P';
 const panel = document.getElementById('ai-overview');
 const input = panel?.closest('.search-content__inner-wrap')?.querySelector('input#search');
-const norm = s => String(s ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
-const stop = new Set('como que cual cuales quien donde cuando para por con sin una uno unos unas los las del de al el la es son se un en y o a mi me su sus tu tus lo le les hay puedo puedes hacer saber sobre quiero aprender necesito explica explicar dime blog informacion desde acerca'.split(' '));
-const tokens = s => (norm(s).match(/[\p{L}\p{N}]+/gu) || []).filter(t => t.length > 1 && !stop.has(t));
-const stem = t => t.length > 5 ? t.replace(/(?:es|s)$/,'') : t;
-const words = s => tokens(s).map(stem);
-function clean(s) {
-  return String(s ?? '').replace(/&(?:nbsp|amp|quot|lt|gt|apos|#39);/g, x => ({'&nbsp;':' ','&amp;':'&','&quot;':'"','&lt;':'<','&gt;':'>','&apos;':"'",'&#39;':"'"}[x])).replace(/\s+/g,' ').trim();
-}
-function selectSources(query, docs, maxSources) {
-  const q = [...new Set(words(query))];
-  if (!q.length) return [];
-  const ranked = [];
-  for (const doc of docs) {
-    if (!doc?.ai_source || !doc.excerpt || !doc.title || !doc.url) continue;
-    const title = clean(doc.title), text = clean(doc.excerpt), titleWords = new Set(words(title));
-    const raw = text.split(' '), pieces = [];
-    for (let i = 0; i < raw.length; i += 120) {
-      const excerpt = raw.slice(i, i + 160).join(' '), contentWords = new Set(words(excerpt));
-      const titleHits = q.filter(t => titleWords.has(t)).length;
-      const bodyHits = q.filter(t => contentWords.has(t)).length;
-      const hits = q.filter(t => titleWords.has(t) || contentWords.has(t)).length;
-      if (hits >= Math.max(1, Math.ceil(q.length * 0.4))) {
-        pieces.push({excerpt, score: (3 * titleHits + 2 * bodyHits + hits) / q.length});
-      }
-      if (i + 160 >= raw.length) break;
-    }
-    pieces.sort((a,b) => b.score - a.score);
-    if (pieces.length) ranked.push({title, url:doc.url, excerpt:pieces[0].excerpt, context:pieces.slice(0,2).map(p=>p.excerpt).join('\n…\n'), score:pieces[0].score});
-  }
-  ranked.sort((a,b) => b.score-a.score);
-  const best = ranked[0]?.score || 0;
-  return ranked.filter(s => s.score >= best * 0.45).slice(0,maxSources);
-}
 // Renderizado limitado de Markdown. Nunca se interpreta HTML del modelo.
 function inline(parent, text) {
   const re = /(\*\*([^*\n]+)\*\*|`([^`\n]+)`|\*([^*\n]+)\*)/g;
@@ -188,9 +155,12 @@ function init(panel, input) {
   }
   async function run(q) {
     if (!isOpen() || q!==query() || !valid(q)) return;
-    const sources=selectSources(q,Array.isArray(window.store)?window.store:[],maxSources).filter(s=>safeUrl(s.url));
-    if (!sources.length) { reset(); return; }
-    const context=sources.map((s,i)=>`[${i+1}] ${s.title}\n${s.context}`).join('\n\n').slice(0,10000);
+    if (!window.dylanMecaSearch) {
+      state('El índice de búsqueda no está disponible. Recarga la página.',true); return;
+    }
+    const sources=window.dylanMecaSearch.selectSources(q,maxSources).filter(s=>safeUrl(s.url));
+    if (!sources.length) { state('No se encontraron artículos relevantes para responder esta consulta.'); return; }
+    const context=sources.map((s,i)=>`[${i+1}] ${s.title}\n${s.context}`).join('\n\n');
     const key=JSON.stringify([q,context]);
     if(cache.has(key)) { render(cache.get(key)); return; }
     const id=++revision, abort=new AbortController(); controller=abort;
