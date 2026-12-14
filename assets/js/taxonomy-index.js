@@ -24,6 +24,10 @@
   const states = new WeakMap();
   const sections = new Map();
   let indexPromise;
+  const drawerMode = kind === 'categories';
+  let drawerHost;
+  let activeDrawer = null;
+  const drawerPanels = new WeakMap();
 
   // Conserva los IDs originales de Jekyll y evita IDs duplicados por slugify.
   const reservedIds = new Set(groups.map(group => group.id));
@@ -36,6 +40,97 @@
     group.id = id;
     usedIds.add(id);
   });
+
+  // Las categorías se presentan como placas de archivo. Las etiquetas
+  // conservan el índice desplegable anterior.
+  if (drawerMode) {
+    drawerHost = document.createElement('div');
+    drawerHost.className = 'editorial-taxonomy__drawer-host';
+    drawerHost.hidden = true;
+    groupsContainer.after(drawerHost);
+    const panelIds = new Set(groups.map(group => group.id));
+    groups.forEach((details, i) => {
+      const summary = details.querySelector('summary');
+      const body = details.querySelector('.editorial-taxonomy__body');
+      const drawer = document.createElement('button');
+      drawer.type = 'button';
+      drawer.className = 'editorial-taxonomy__group editorial-taxonomy__drawer';
+      drawer.id = details.id;
+      drawer.dataset.name = details.dataset.name;
+      drawer.dataset.count = details.dataset.count;
+      drawer.setAttribute('aria-expanded', 'false');
+      const name = summary.querySelector('.editorial-taxonomy__name');
+      const count = summary.querySelector('.editorial-taxonomy__count');
+      const plate = document.createElement('span');
+      plate.className = 'editorial-taxonomy__plate';
+      plate.append(name);
+      const ornament = document.createElement('span');
+      ornament.className = 'editorial-taxonomy__pull';
+      ornament.setAttribute('aria-hidden', 'true');
+      drawer.append(plate, count, ornament);
+
+      const panel = document.createElement('section');
+      panel.className = 'editorial-taxonomy__drawer-panel';
+      let panelId = `taxonomy-panel-${i}`;
+      while (panelIds.has(panelId) || document.getElementById(panelId)) panelId += '-panel';
+      panelIds.add(panelId);
+      panel.id = panelId;
+      panel.hidden = true;
+      drawer.setAttribute('aria-controls', panelId);
+      panel.setAttribute('aria-labelledby', drawer.id);
+      const title = document.createElement('h2');
+      title.className = 'editorial-taxonomy__drawer-title';
+      title.textContent = drawer.dataset.name;
+      const close = document.createElement('button');
+      close.type = 'button';
+      close.className = 'editorial-taxonomy__drawer-close';
+      close.textContent = 'Cerrar archivo';
+      close.addEventListener('click', () => closeDrawer(true));
+      panel.append(title, body, close);
+      drawerHost.append(panel);
+      drawerPanels.set(drawer, { panel, body });
+      details.replaceWith(drawer);
+      groups[i] = drawer;
+    });
+    root.classList.add('editorial-taxonomy--drawers');
+  }
+
+  function closeDrawer(restoreFocus = false) {
+    if (!activeDrawer) return;
+    const drawer = activeDrawer;
+    drawer.setAttribute('aria-expanded', 'false');
+    drawerPanels.get(drawer).panel.hidden = true;
+    drawerHost.hidden = true;
+    activeDrawer = null;
+    if (restoreFocus) drawer.focus();
+  }
+
+  function selectDrawer(drawer, toggle = true) {
+    if (activeDrawer === drawer) {
+      if (toggle) closeDrawer();
+      return;
+    }
+    closeDrawer();
+    activeDrawer = drawer;
+    drawer.setAttribute('aria-expanded', 'true');
+    const { panel } = drawerPanels.get(drawer);
+    drawerHost.hidden = false;
+    panel.hidden = false;
+    const state = states.get(drawer);
+    if (state.posts) {
+      while (state.list.children.length > PAGE_SIZE) state.list.lastElementChild.remove();
+      updateControls(state);
+    }
+    openGroup(drawer);
+    // Si hay muchas categorías, lleva al usuario al archivo seleccionado.
+    requestAnimationFrame(() => {
+      if (activeDrawer !== drawer) return;
+      const rect = panel.getBoundingClientRect();
+      if (rect.top < 0 || rect.top > window.innerHeight - 100) {
+        panel.scrollIntoView({ block: 'start' });
+      }
+    });
+  }
 
   function loadIndex() {
     if (!indexPromise) {
@@ -129,23 +224,25 @@
   }
 
   groups.forEach(group => {
+    const content = drawerMode ? drawerPanels.get(group).body : group;
     const state = {
-      list: group.querySelector('.editorial-taxonomy__posts'),
-      status: group.querySelector('.editorial-taxonomy__status'),
-      more: group.querySelector('.editorial-taxonomy__more'),
-      less: group.querySelector('.editorial-taxonomy__less'),
-      retry: group.querySelector('.editorial-taxonomy__retry'),
+      list: content.querySelector('.editorial-taxonomy__posts'),
+      status: content.querySelector('.editorial-taxonomy__status'),
+      more: content.querySelector('.editorial-taxonomy__more'),
+      less: content.querySelector('.editorial-taxonomy__less'),
+      retry: content.querySelector('.editorial-taxonomy__retry'),
       posts: null,
       loading: false
     };
     states.set(group, state);
-    group.addEventListener('toggle', () => { if (group.open) openGroup(group); });
+    if (drawerMode) group.addEventListener('click', () => selectDrawer(group));
+    else group.addEventListener('toggle', () => { if (group.open) openGroup(group); });
     state.more.addEventListener('click', () => { if (state.posts) addBatch(state); });
     state.less.addEventListener('click', () => {
       while (state.list.children.length > PAGE_SIZE) state.list.lastElementChild.remove();
       updateControls(state);
       state.more.focus({ preventScroll: true });
-      group.querySelector('summary').scrollIntoView({ block: 'nearest' });
+      if (!drawerMode) group.querySelector('summary').scrollIntoView({ block: 'nearest' });
     });
     state.retry.addEventListener('click', () => openGroup(group));
     if (!alphabet) groupsContainer.append(group);
@@ -186,6 +283,7 @@
       group.hidden = !normalize(group.dataset.name).includes(query);
       if (!group.hidden) shown++;
     });
+    if (drawerMode && activeDrawer?.hidden) closeDrawer();
     sections.forEach(({ section, button }) => {
       const hide = !section.querySelector('details:not([hidden])');
       section.hidden = hide;
@@ -207,9 +305,12 @@
     const group = groups.find(item => item.id === id);
     if (!group) return;
     if (group.hidden) { filter.value = ''; applyFilter(); }
-    group.open = true;
-    openGroup(group);
-    requestAnimationFrame(() => group.scrollIntoView({ block: 'start' }));
+    if (drawerMode) selectDrawer(group, false);
+    else {
+      group.open = true;
+      openGroup(group);
+      requestAnimationFrame(() => group.scrollIntoView({ block: 'start' }));
+    }
   }
   window.addEventListener('hashchange', openHash);
   openHash();
