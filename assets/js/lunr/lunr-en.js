@@ -17,7 +17,7 @@ layout: none
     'se sea segun ser si sido sin sobre son su sus te tiene tienen todo todos tu tus u un una unas uno unos y ya ' +
     'puedo puedes podria podrias quiero quisiera dime explica explicar necesito deberia puedo hacer saber acerca blog relacion existe forma manera').split(' '));
   const termsFor = value => [...new Set(words(value).filter(t => !stop.has(t) && (t.length > 1 || /[\p{N}]/u.test(t))))].slice(0, 24);
-  const fields = { excerpt: 10, description: 8, headings: 6, categories: 4, tags: 3, title: 2 };
+  const fields = { excerpt: 10, headings: 8, title: 6, description: 4, categories: 3, tags: 2 };
   const index = lunr(function () {
     this.ref('id');
     Object.entries(fields).forEach(([field, boost]) => this.field(field, { boost }));
