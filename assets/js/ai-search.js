@@ -110,28 +110,42 @@ function init(panel, input) {
   }
   let turnstileLoader;
   function loadTurnstile() {
-    if (window.turnstile) {
-      return new Promise(resolve => window.turnstile.ready(() => resolve(window.turnstile)));
+    if (turnstileLoader) return turnstileLoader;
+    if (typeof window.turnstile?.render === 'function') {
+      return Promise.resolve(window.turnstile);
     }
-    if (!turnstileLoader) {
-      turnstileLoader = new Promise((resolve, reject) => {
-        const script = document.createElement('script');
-        script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
-        script.async = true;
-        script.onload = () => {
-          if (!window.turnstile) {
-            script.remove(); turnstileLoader = undefined;
-            reject(new Error('Turnstile no disponible')); return;
-          }
-          window.turnstile.ready(() => resolve(window.turnstile));
-        };
-        script.onerror = () => {
-          script.remove(); turnstileLoader = undefined;
-          reject(new Error('Turnstile no disponible'));
-        };
-        document.head.appendChild(script);
-      });
-    }
+    turnstileLoader = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      const callbackName = 'dylanMecaTurnstileLoaded';
+      let settled = false;
+      function finish(error) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        delete window[callbackName];
+        if (error) {
+          script.remove();
+          reject(error);
+        } else {
+          resolve(window.turnstile);
+        }
+      }
+      const timeout = setTimeout(() => finish(new Error('Tiempo de carga de Turnstile agotado')), 30000);
+      window[callbackName] = () => {
+        if (typeof window.turnstile?.render !== 'function') {
+          finish(new Error('Turnstile no disponible'));
+          return;
+        }
+        finish();
+      };
+      script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=' + callbackName;
+      script.async = true;
+      script.onerror = () => finish(new Error('Turnstile no disponible'));
+      document.head.appendChild(script);
+    }).catch(error => {
+      turnstileLoader = undefined;
+      throw error;
+    });
     return turnstileLoader;
   }
   function verifyTurnstile(signal) {
