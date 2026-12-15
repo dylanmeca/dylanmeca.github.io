@@ -10,10 +10,6 @@
 <div class="editorial-taxonomy" data-kind="{{ taxonomy_kind | escape }}" data-index="{{ '/assets/data/taxonomy-posts.json' | relative_url }}?v={{ site.time | date: '%s' }}" data-plural="{{ taxonomy_plural }}">
   <div class="editorial-taxonomy__ornament" aria-hidden="true"><span></span></div>
   <div class="editorial-taxonomy__tools" hidden>
-    {% if taxonomy_kind == 'tags' %}
-      <label class="sr-only" for="taxonomy-filter">Buscar {{ taxonomy_label }}</label>
-      <input id="taxonomy-filter" class="editorial-taxonomy__filter" type="search" placeholder="Buscar {{ taxonomy_label }}..." autocomplete="off">
-    {% endif %}
     <p class="editorial-taxonomy__total" role="status"></p>
     {% if taxonomy_kind == 'tags' %}
       <nav class="editorial-taxonomy__alphabet" aria-label="Índice alfabético"></nav>
@@ -26,7 +22,6 @@
       <details class="editorial-taxonomy__group" id="{{ taxonomy[0] | slugify | escape }}" data-name="{{ taxonomy[0] | escape }}" data-count="{{ taxonomy_count }}">
         <summary class="editorial-taxonomy__summary">
           <span class="editorial-taxonomy__name">{{ taxonomy[0] | escape }}</span>
-          <span class="editorial-taxonomy__leader" aria-hidden="true"></span>
           <span class="editorial-taxonomy__count">{{ taxonomy_count }} <span class="editorial-taxonomy__count-label">{% if taxonomy_count == 1 %}publicación{% else %}publicaciones{% endif %}</span></span>
         </summary>
         <div class="editorial-taxonomy__body">
