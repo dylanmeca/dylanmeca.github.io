@@ -1,8 +1,9 @@
 /* Vista general remota: recuperación compartida con Lunr, sin modelos locales. */
+import { highlightRouge } from './ai-code-highlight.js';
 const TURNSTILE_SITE_KEY = '0x4AAAAAAGvbB6P2S6lmXu8P';
 const panel = document.getElementById('ai-overview');
 const input = panel?.closest('.search-content__inner-wrap')?.querySelector('input#search');
-// Renderizado limitado de Markdown. Nunca se interpreta HTML del modelo.
+// Markdown de la respuesta: nodos DOM seguros; no se interpreta HTML del modelo.
 function inline(parent, text) {
   const re = /(\*\*([^*\n]+)\*\*|`([^`\n]+)`|\*([^*\n]+)\*)/g;
   let last=0;
@@ -16,42 +17,88 @@ function inline(parent, text) {
   parent.append(document.createTextNode(text.slice(last)));
 }
 function renderMarkdown(parent, text) {
-  parent.replaceChildren(); let list=null, code=null, fenceChar='', fenceLength=0;
-  for (const raw of text.split(/\r?\n/)) {
-    const line=raw.trim();
-    if (code) {
-      const closing=line.match(/^(`{3,}|~{3,})$/);
-      if (closing && closing[1][0]===fenceChar && closing[1].length>=fenceLength) {
-        code=null;
-      } else {
-        code.append(document.createTextNode(raw+'\n'));
-      }
-      continue;
-    }
-    const fence=line.match(/^(`{3,}|~{3,})\s*([\w.+#-]*)\s*$/);
+  parent.replaceChildren();
+  const lines=text.split(/\r?\n/);
+  const fencePattern=/^(`{3,}|~{3,})\s*([\w.+#-]*)\s*$/;
+  const bulletPattern=/^(?:([-*+])\s+|(\d+)\.\s+)(.+)$/;
+  const headingPattern=/^(#{1,6})\s+(.+)$/;
+  const quotePattern=/^>\s?/;
+  const rulePattern=/^(?:\*\s*){3,}$|^(?:-\s*){3,}$|^(?:_\s*){3,}$/;
+  const cells=line=>line.trim().replace(/^\|/,'').replace(/(?<!\\)\|$/,'').split(/(?<!\\)\|/).map(v=>v.trim().replace(/\\\|/g,'|'));
+  const tableAt=i=>lines[i]?.includes('|') && lines[i+1]?.includes('|') && cells(lines[i]).length===cells(lines[i+1]).length && cells(lines[i+1]).every(v=>/^:?-{3,}:?$/.test(v));
+  let list=null, paragraph=null;
+  for (let i=0;i<lines.length;i++) {
+    const raw=lines[i], line=raw.trim();
+    const fence=line.match(fencePattern);
     if (fence) {
-      list=null; fenceChar=fence[1][0]; fenceLength=fence[1].length;
+      list=null; paragraph=null;
       const block=document.createElement('div');
       block.className='highlighter-rouge';
-      const highlight=document.createElement('div');
-      highlight.className='highlight';
-      const pre=document.createElement('pre');
-      pre.className='highlight';
-      code=document.createElement('code');
-      if (fence[2]) block.classList.add('language-'+fence[2]);
+      const highlight=document.createElement('div'); highlight.className='highlight';
+      const pre=document.createElement('pre'); pre.className='highlight';
+      const code=document.createElement('code');
+      const language=fence[2].toLowerCase();
+      if (language) block.classList.add('language-'+language);
+      const body=[];
+      while (++i<lines.length) {
+        const closing=lines[i].trim().match(/^(`{3,}|~{3,})$/);
+        if (closing && closing[1][0]===fence[1][0] && closing[1].length>=fence[1].length) break;
+        body.push(lines[i]);
+      }
+      code.textContent=body.join('\n');
+      highlightRouge(code,language);
       pre.append(code); highlight.append(pre); block.append(highlight); parent.append(block);
       continue;
     }
-    if (!line) { list=null; continue; }
-    const bullet=line.match(/^(?:([-*+])\s+|(\d+)\.\s+)(.+)$/);
+    if (!line) { list=null; paragraph=null; continue; }
+    if (rulePattern.test(line)) { list=null; paragraph=null; parent.append(document.createElement('hr')); continue; }
+    if (tableAt(i)) {
+      list=null; paragraph=null;
+      const table=document.createElement('table'), head=document.createElement('thead'), body=document.createElement('tbody');
+      const labels=cells(raw), alignment=cells(lines[++i]);
+      function row(target,values,tag) {
+        const tr=document.createElement('tr');
+        for (let n=0;n<labels.length;n++) {
+          const cell=document.createElement(tag);
+          if (alignment[n].endsWith(':')) cell.style.textAlign=alignment[n].startsWith(':')?'center':'right';
+          else if (alignment[n].startsWith(':')) cell.style.textAlign='left';
+          inline(cell,values[n] || ''); tr.append(cell);
+        }
+        target.append(tr);
+      }
+      row(head,labels,'th');
+      while (i+1<lines.length && lines[i+1].trim() && lines[i+1].includes('|') && cells(lines[i+1]).length===labels.length && !fencePattern.test(lines[i+1].trim())) row(body,cells(lines[++i]),'td');
+      table.append(head,body); parent.append(table); continue;
+    }
+    if (quotePattern.test(line)) {
+      list=null; paragraph=null;
+      const quote=document.createElement('blockquote'), quoted=[];
+      do { quoted.push(lines[i].trim().replace(quotePattern,'')); i++; }
+      while(i<lines.length && quotePattern.test(lines[i].trim()));
+      i--; renderMarkdown(quote,quoted.join('\n')); parent.append(quote); continue;
+    }
+    const bullet=line.match(bulletPattern);
     if (bullet) {
+      paragraph=null;
       const tag=bullet[1]?'UL':'OL';
-      if (!list || list.tagName!==tag) { list=document.createElement(tag.toLowerCase()); parent.append(list); }
+      if (!list || list.tagName!==tag) {
+        list=document.createElement(tag.toLowerCase());
+        if (tag==='OL' && Number(bullet[2])!==1) list.start=Number(bullet[2]);
+        parent.append(list);
+      }
       const li=document.createElement('li'); inline(li,bullet[3]); list.append(li); continue;
     }
     list=null;
-    const heading=line.match(/^#{1,6}\s+(.+)$/);
-    const el=document.createElement(heading?'h3':'p'); inline(el,heading?heading[1]:line); parent.append(el);
+    const heading=line.match(headingPattern);
+    if (heading) {
+      paragraph=null;
+      // The panel already has an h2: generated headings use subordinate blog styles.
+      const el=document.createElement('h'+Math.min(6,Math.max(3,heading[1].length+2)));
+      inline(el,heading[2]); parent.append(el); continue;
+    }
+    if (!paragraph) { paragraph=document.createElement('p'); parent.append(paragraph); }
+    else paragraph.append(document.createTextNode(' '));
+    inline(paragraph,line);
   }
 }
 if (panel && input) init(panel, input);
