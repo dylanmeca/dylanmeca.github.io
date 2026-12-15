@@ -183,7 +183,7 @@
   .editorial-taxonomy--drawers button.editorial-taxonomy__drawer { transition: none; }
 }
 /* Se conserva la fuente gótica del título original de la página. */
-.archive:has(> .editorial-taxonomy--drawers) > .page__title { text-align: center; }
+.archive:has(> .editorial-taxonomy) > .page__title { text-align: center; }
 .editorial-taxonomy--drawers { margin-inline: auto; }
 
 /* Numeración editorial compartida por categorías y etiquetas. */
