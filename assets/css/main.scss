@@ -563,8 +563,3 @@ figure.highlight pre {
 /* Vista general de IA sobre los resultados de Lunr. */
 @import "minimal-mistakes/ai-search";
 
-.ai-overview__answer :not(pre) > code {
-  background: $base01;
-  border-radius: $border-radius;
-  padding: 0.1em 0.3em;
-}
