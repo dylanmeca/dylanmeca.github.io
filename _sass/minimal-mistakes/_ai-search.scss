@@ -2,7 +2,6 @@
 .ai-overview {
   --ai-gold: #D8C5A2;
   --ai-accent: #D8BC7C;
-  --ai-text: #E3DFDB;
   --ai-muted: #B4AAA2;
   --ai-line: #55483b;
   width: 100%;
@@ -10,10 +9,6 @@
   margin: 0.65rem 0 1.3rem;
   padding: 0.85rem 0 1.1rem;
   border-bottom: 1px solid var(--ai-line);
-  color: var(--ai-text);
-  font-family: "Cormorant Garamond", Georgia, serif;
-  font-size: 1rem;
-  line-height: 1.48;
   overflow-wrap: anywhere;
 
   &[hidden], [hidden] { display: none !important; }
@@ -24,11 +19,7 @@
   &__status:empty { display: none; }
   &__layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; align-items: start; }
   &__answer-wrap, &__sources { min-width: 0; }
-  &__answer { white-space: pre-wrap; position: relative; }
-  &__answer p, &__answer ul, &__answer ol { margin: 0 0 0.65em; }
-  &__answer ul, &__answer ol { padding-left: 1.3em; }
-  &__answer h3 { font: 700 1em/1.4 "Cinzel", Georgia, serif; color: var(--ai-gold); margin: 0.5em 0; }
-  &__answer code { overflow-wrap: anywhere; }
+  &__answer { position: relative; }
   &__answer.is-collapsed { max-height: 12rem; overflow: hidden; mask-image: linear-gradient(#000 75%, transparent); }
   &__sources { border: 1px solid var(--ai-line); border-radius: 0.85rem; padding: 0.75rem 0.85rem; }
   &__sources h3 { font: 600 0.72rem/1.35 "Cinzel", Georgia, serif; color: var(--ai-muted); margin: 0 0 0.55rem; }
