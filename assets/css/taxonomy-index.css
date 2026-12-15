@@ -186,14 +186,17 @@
 .archive:has(> .editorial-taxonomy--drawers) > .page__title { text-align: center; }
 .editorial-taxonomy--drawers { margin-inline: auto; }
 
-/* Numeración editorial exclusiva de las categorías. */
+/* Numeración editorial compartida por categorías y etiquetas. */
+.editorial-taxonomy[data-kind="tags"] .editorial-taxonomy__posts,
 .editorial-taxonomy--drawers .editorial-taxonomy__posts { counter-reset: category-post; }
+.editorial-taxonomy[data-kind="tags"] .editorial-taxonomy__post,
 .editorial-taxonomy--drawers .editorial-taxonomy__post {
   counter-increment: category-post;
   display: grid;
   grid-template-columns: minmax(2ch, max-content) minmax(0, 1fr);
   column-gap: .65rem;
 }
+.editorial-taxonomy[data-kind="tags"] .editorial-taxonomy__post::before,
 .editorial-taxonomy--drawers .editorial-taxonomy__post::before {
   content: counter(category-post, decimal-leading-zero);
   grid-column: 1; grid-row: 1 / span 2;
@@ -202,4 +205,56 @@
   font-variant-numeric: tabular-nums;
 }
 .editorial-taxonomy--drawers .editorial-taxonomy__post h3,
+.editorial-taxonomy[data-kind="tags"] .editorial-taxonomy__post h3,
+.editorial-taxonomy[data-kind="tags"] .editorial-taxonomy__post time,
 .editorial-taxonomy--drawers .editorial-taxonomy__post time { grid-column: 2; }
+
+/* Índice alfabético de etiquetas: sin cambiar el diseño de categorías. */
+.editorial-taxonomy[data-kind="tags"] .editorial-taxonomy__alphabet {
+  padding: .25rem 0 .65rem;
+  border-bottom: 1px solid var(--et-line);
+}
+.editorial-taxonomy[data-kind="tags"] .editorial-taxonomy__letter {
+  display: grid;
+  grid-template-columns: 1.35rem minmax(0, 1fr);
+  gap: .65rem;
+  margin: 0;
+  padding: .7rem 0;
+  border-bottom: 1px solid var(--et-line);
+}
+.editorial-taxonomy[data-kind="tags"] h2.editorial-taxonomy__letter-title {
+  display: block;
+  margin: .45rem 0 0;
+  font-size: 1.1rem;
+  line-height: 1.4;
+}
+.editorial-taxonomy[data-kind="tags"] .editorial-taxonomy__letter-title::after { content: none; }
+.editorial-taxonomy[data-kind="tags"] .editorial-taxonomy__letter-entries {
+  min-width: 0;
+  border-inline-start: 1px solid var(--et-line);
+  padding-inline-start: .75rem;
+}
+.editorial-taxonomy[data-kind="tags"] .editorial-taxonomy__group {
+  border-bottom-color: #332923;
+}
+.editorial-taxonomy[data-kind="tags"] .editorial-taxonomy__group:last-child { border-bottom: 0; }
+.editorial-taxonomy[data-kind="tags"] .editorial-taxonomy__summary {
+  align-items: center;
+  justify-content: space-between;
+  padding: .45rem 0;
+}
+.editorial-taxonomy[data-kind="tags"] .editorial-taxonomy__name {
+  flex: 1;
+  font-size: .98rem;
+}
+.editorial-taxonomy[data-kind="tags"] .editorial-taxonomy__count { color: var(--et-muted); }
+.editorial-taxonomy[data-kind="tags"] .editorial-taxonomy__body {
+  border: 0;
+  border-top: 1px solid var(--et-line);
+  padding: .15rem 0 .4rem;
+  margin: 0;
+}
+@media (max-width: 480px) {
+  .editorial-taxonomy[data-kind="tags"] .editorial-taxonomy__letter { gap: .35rem; grid-template-columns: 1.1rem minmax(0, 1fr); }
+  .editorial-taxonomy[data-kind="tags"] .editorial-taxonomy__letter-entries { padding-inline-start: .45rem; }
+}
