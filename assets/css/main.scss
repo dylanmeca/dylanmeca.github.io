@@ -564,7 +564,7 @@ figure.highlight pre {
 @import "minimal-mistakes/ai-search";
 
 .ai-overview__answer :not(pre) > code {
-  background: $code-background-color;
+  background: $base01;
   border-radius: $border-radius;
   padding: 0.1em 0.3em;
 }
