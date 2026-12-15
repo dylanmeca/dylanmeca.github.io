@@ -48,6 +48,9 @@
     drawerHost.className = 'editorial-taxonomy__drawer-host';
     drawerHost.hidden = true;
     groupsContainer.after(drawerHost);
+    // Reutiliza el divisor ornamental de la cabecera, sin crear otro estilo.
+    const divider = root.querySelector('.editorial-taxonomy__ornament').cloneNode(true);
+    drawerHost.append(divider);
     const panelIds = new Set(groups.map(group => group.id));
     groups.forEach((details, i) => {
       const summary = details.querySelector('summary');
@@ -125,9 +128,9 @@
     // Si hay muchas categorías, lleva al usuario al archivo seleccionado.
     requestAnimationFrame(() => {
       if (activeDrawer !== drawer) return;
-      const rect = panel.getBoundingClientRect();
+      const rect = drawerHost.getBoundingClientRect();
       if (rect.top < 0 || rect.top > window.innerHeight - 100) {
-        panel.scrollIntoView({ block: 'start' });
+        drawerHost.scrollIntoView({ block: 'start' });
       }
     });
   }
@@ -277,7 +280,7 @@
   }
 
   function applyFilter() {
-    const query = normalize(filter.value.trim());
+    const query = normalize(filter?.value.trim() || '');
     let shown = 0;
     groups.forEach(group => {
       group.hidden = !normalize(group.dataset.name).includes(query);
@@ -293,7 +296,7 @@
     total.textContent = query ? `${shown} de ${groups.length} ${plural}` : `${shown} ${shown === 1 ? singular : plural}`;
     empty.hidden = shown !== 0;
   }
-  filter.addEventListener('input', applyFilter);
+  filter?.addEventListener('input', applyFilter);
   root.querySelector('.editorial-taxonomy__tools').hidden = false;
   applyFilter();
 
@@ -304,7 +307,7 @@
     try { id = decodeURIComponent(location.hash.slice(1)); } catch (_) { return; }
     const group = groups.find(item => item.id === id);
     if (!group) return;
-    if (group.hidden) { filter.value = ''; applyFilter(); }
+    if (group.hidden && filter) { filter.value = ''; applyFilter(); }
     if (drawerMode) selectDrawer(group, false);
     else {
       group.open = true;
