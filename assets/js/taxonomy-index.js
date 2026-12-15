@@ -42,7 +42,7 @@
   });
 
   // Las categorías se presentan como placas de archivo. Las etiquetas
-  // conservan el índice desplegable anterior.
+  // se organizan en un índice alfabético de dos columnas.
   if (drawerMode) {
     drawerHost = document.createElement('div');
     drawerHost.className = 'editorial-taxonomy__drawer-host';
@@ -257,7 +257,9 @@
         const title = document.createElement('h2');
         title.className = 'editorial-taxonomy__letter-title';
         title.textContent = letter;
-        section.append(title);
+        const entries = document.createElement('div');
+        entries.className = 'editorial-taxonomy__letter-entries';
+        section.append(title, entries);
         const button = document.createElement('button');
         button.type = 'button';
         button.textContent = letter;
@@ -266,9 +268,9 @@
           section.scrollIntoView({ block: 'start' });
           section.querySelector('details:not([hidden]) summary')?.focus({ preventScroll: true });
         });
-        sections.set(letter, { section, button });
+        sections.set(letter, { section, entries, button });
       }
-      sections.get(letter).section.append(group);
+      sections.get(letter).entries.append(group);
     }
   });
   if (alphabet) {
