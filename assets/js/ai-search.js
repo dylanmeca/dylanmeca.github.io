@@ -9,14 +9,40 @@ function inline(parent, text) {
   for (const m of text.matchAll(re)) {
     parent.append(document.createTextNode(text.slice(last,m.index)));
     const el=document.createElement(m[2] ? 'strong' : m[3] ? 'code' : 'em');
-    el.textContent=m[2] ?? m[3] ?? m[4]; parent.append(el); last=m.index+m[0].length;
+    if (m[3] !== undefined) el.textContent=m[3];
+    else inline(el,m[2] ?? m[4]);
+    parent.append(el); last=m.index+m[0].length;
   }
   parent.append(document.createTextNode(text.slice(last)));
 }
 function renderMarkdown(parent, text) {
-  parent.replaceChildren(); let list=null;
+  parent.replaceChildren(); let list=null, code=null, fenceChar='', fenceLength=0;
   for (const raw of text.split(/\r?\n/)) {
-    const line=raw.trim(); if (!line) { list=null; continue; }
+    const line=raw.trim();
+    if (code) {
+      const closing=line.match(/^(`{3,}|~{3,})$/);
+      if (closing && closing[1][0]===fenceChar && closing[1].length>=fenceLength) {
+        code=null;
+      } else {
+        code.append(document.createTextNode(raw+'\n'));
+      }
+      continue;
+    }
+    const fence=line.match(/^(`{3,}|~{3,})\s*([\w.+#-]*)\s*$/);
+    if (fence) {
+      list=null; fenceChar=fence[1][0]; fenceLength=fence[1].length;
+      const block=document.createElement('div');
+      block.className='highlighter-rouge';
+      const highlight=document.createElement('div');
+      highlight.className='highlight';
+      const pre=document.createElement('pre');
+      pre.className='highlight';
+      code=document.createElement('code');
+      if (fence[2]) block.classList.add('language-'+fence[2]);
+      pre.append(code); highlight.append(pre); block.append(highlight); parent.append(block);
+      continue;
+    }
+    if (!line) { list=null; continue; }
     const bullet=line.match(/^(?:([-*+])\s+|(\d+)\.\s+)(.+)$/);
     if (bullet) {
       const tag=bullet[1]?'UL':'OL';
