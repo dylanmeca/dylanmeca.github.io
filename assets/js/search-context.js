@@ -42,16 +42,107 @@
     }
     return w;
   };
-  function kind(w, prev) {
-    const k = key(w);
-    if (bridge.has(k)) return 'P';
-    if (article.has(k)) return 'D';
-    if (!useful(w)) return 'X';
-    if (/^[A-ZÁÉÍÓÚÑ][\p{L}\p{N}-]+$/u.test(w) && !/^[A-ZÁÉÍÓÚÑ][a-záéíóúñ]+$/u.test(w)) return 'N';
-    if (/(?:mente|ando|iendo|yendo|aban|abamos|arian|erian|irian|aste|iste|aremos|eremos|iremos)$/.test(k)) return 'X';
-    // Infinitivo tras preposición: inicio de cláusula, no complemento nominal.
-    if (/(?:ar|er|ir)$/.test(k) && k.length > 4 && (prev === 'P' || /^(?:escrib|aprend|configur|instal|utiliz|realiz|solucion|comprend|entend|consegu|permit|detect|calcul|analiz|mejor|aplic|conect|personaliz)/.test(k))) return 'X';
+  // Analizador morfológico clásico: paradigmas verbales, evidencia léxica del
+  // corpus y reglas de sintagmas. El vocabulario auxiliar es gramatical, no
+  // contiene consultas ni asociaciones temáticas.
+  const commonLemmas = set('ser estar haber tener hacer decir poder querer deber ir venir ver dar saber poner salir traer caer oir leer escribir tomar resolver volver mover dormir sentir pedir seguir elegir encontrar pensar contar mostrar entender perder comenzar empezar cerrar abrir conocer parecer crear usar utilizar cambiar aprender enseñar estudiar analizar aplicar realizar conseguir permitir necesitar lograr buscar encontrar desarrollar obtener ofrecer proporcionar generar construir preparar trabajar llevar dejar pasar llegar llamar explicar incluir contener combinar determinar considerar interpretar compartir mejorar instalar configurar solucionar detectar calcular');
+  const auxiliaries = set('ser estar haber poder querer deber tener ir venir hacer decir parecer');
+  const discourse = set('fin efecto respecto relacion caso sentido modo manera forma razon motivo proposito objetivo lugar vez punto parte tipo tipos resto conjunto cantidad serie suerte efecto consecuencia');
+  const weakModifiers = set('mejor mejores peor peores mayor mayores menor menores buen buenos buena buenas gran grandes nuevo nuevos nueva nuevas mismo mismos misma mismas otro otros otra otras cierto cierta ciertos ciertas diversos diversas varios varias algunos algunas diferentes distintos distintas determinadas determinados');
+  const grammatical = set('cuyo cuya cuyos cuyas cual cuales cuanto cuanta cuantos cuantas quien quienes aunque mientras porque sino pues asimismo ademas obstante embargo tanto mediante segun conforme excepto salvo hacia ante contra durante mediante acerca alrededor junto lejos cerca');
+  let verbIndex = new Map(), nominalEvidence = new Set(), observed = new Map();
+  const regularEndings = {
+    ar:'o as a amos ais an e es emos eis en aba abas abamos abais aban e aste o amos asteis aron ara aras aramos arais aran ase ases asemos aseis asen are ares aremos areis aren aria arias ariamos ariais arian ando',
+    er:'o es e emos eis en a as amos ais an ia ias iamos iais ian i iste io imos isteis ieron iera ieras ieramos ierais ieran iese ieses iesemos ieseis iesen eria erias eriamos eriais erian iendo',
+    ir:'o es e imos is en a as amos ais an ia ias iamos iais ian i iste io imos isteis ieron iera ieras ieramos ierais ieran iese ieses iesemos ieseis iesen iria irias iriamos iriais irian iendo'
+  };
+  function prepareMorphology(raw) {
+    verbIndex=new Map();nominalEvidence=new Set();observed=new Map();
+    const lemmas=new Set(commonLemmas);
+    for(const d of raw)for(const part of segment(d.text)){
+      const ts=words(part);for(let i=0;i<ts.length;i++){
+        const k=key(ts[i]),prev=key(ts[i-1]||'');
+        if(!observed.has(k))observed.set(k,ts[i]);
+        if(article.has(prev)&&prev!=='a'&&!stop.has(k)&&!weakModifiers.has(k))nominalEvidence.add(k);
+        if(/^[a-zñ]{4,}(?:ar|er|ir)$/.test(k)&&!nominalEvidence.has(k)&&
+          (['para','puede','pueden','debe','deben','suele','suelen','a','como','que','y','e'].includes(prev)||i===0))lemmas.add(k);
+      }
+    }
+    const add=(form,lemma)=>{if(!verbIndex.has(form))verbIndex.set(form,new Set());verbIndex.get(form).add(lemma);};
+    for(const lemma of lemmas){
+      const ending=lemma.slice(-2), stem=lemma.slice(0,-2);
+      if(!regularEndings[ending]||stem.length<2)continue;
+      add(lemma,lemma);
+      const stems=new Set([stem]);
+      // Alternancias vocálicas productivas (e/ie, o/ue, e/i).
+      for(const [v,to] of [['e','ie'],['o','ue'],['e','i'],['u','ue']]){
+        const i=stem.lastIndexOf(v);if(i>=0)stems.add(stem.slice(0,i)+to+stem.slice(i+1));
+      }
+      for(const base of stems)for(const end of regularEndings[ending].split(' '))add(base+end,lemma);
+      for(const end of ['a','as','an','amos','ais','e','es','en','emos','eis']){
+        if(stem.endsWith('c'))add(stem.slice(0,-1)+'qu'+end,lemma);
+        if(stem.endsWith('g'))add(stem+'u'+end,lemma);
+        if(stem.endsWith('z'))add(stem.slice(0,-1)+'c'+end,lemma);
+      }
+    }
+    // Paradigmas irregulares de palabras funcionales, no temas del blog.
+    for(const [lemma,forms] of Object.entries({ser:'soy eres es somos sois son sea seas sean seamos fue fueron era eran',estar:'estoy estas esta estan estamos este estes esten',haber:'he has ha han hemos haya hayan hubo',tener:'tengo tienes tiene tienen tenga tengan',ir:'voy vas va van vamos vaya vayan',hacer:'hago hace hacen haga hagan',decir:'digo dice dicen diga digan',dar:'doy da dan de den',ver:'veo ve ven vea vean',poder:'puedo puede pueden pueda puedan',querer:'quiero quiere quieren quiera quieran'}))for(const f of forms.split(' '))add(f,lemma);
+  }
+  function adjective(w) {
+    const k=key(w);
+    return weakModifiers.has(k)||/(?:os[oa]s?|iv[oa]s?|ic[oa]s?|ari[oa]s?|al(?:es)?|able(?:s)?|ible(?:s)?|ad[oa]s?|id[oa]s?|ant[eo]s?|ent[eo]s?)$/.test(k);
+  }
+  function verbOf(w,prev='',next='') {
+    const k=key(w), before=key(prev), after=key(next);
+    if(!k||weakModifiers.has(k)||/^[A-Z]{2,}$/.test(w)||/\d/.test(w))return '';
+    if(/(?:ar|er|ir)(?:lo|la|los|las|le|les|se|me|te|nos)$/.test(k)){
+      const base=k.replace(/(?:los|las|les|nos|lo|la|le|se|me|te)$/,'');
+      if(commonLemmas.has(base)||verbIndex.get(base)?.has(base))return base;
+      return '?';
+    }
+    const forms=verbIndex.get(k);
+    if(forms){
+      if(forms.has(k)&&commonLemmas.has(k))return k;
+      if((article.has(before)&&before!=='a')||weakModifiers.has(before))return '';
+      if(nominalEvidence.has(k)&&!['se','que','y','e','no','para'].includes(before))return '';
+      if(forms.has(k))return k;
+      return [...forms].sort((a,b)=>Number(observed.has(b))-Number(observed.has(a))||Number(commonLemmas.has(b))-Number(commonLemmas.has(a))||a.localeCompare(b))[0];
+    }
+    if(verbs.has(k)||/(?:mente|ando|iendo|yendo|aban|abamos|arian|erian|irian|aste|iste|aremos|eremos|iremos|ieron|aron|asen|iesen|ieran|aran)$/.test(k))return '?';
+    // Formas plurales finitas no registradas: preferir omitir una construcción
+    // dudosa a convertir una cláusula completa en una consulta.
+    if(k.length>=5&&/(?:an|en)$/.test(k)&&!nominalEvidence.has(k)&&
+      !/(?:gen|men|den|ren|ten|plen|plan)$/.test(k)&&!article.has(before)&&!bridge.has(before))return '?';
+    if(/(?:ar|er|ir)$/.test(k)&&k.length>4&&!nominalEvidence.has(k)&&
+      (['para','a','como','puede','pueden','debe','deben'].includes(before)||forms))return k;
+    return '';
+  }
+  function kind(w,prev='',next='') {
+    const k=key(w);
+    if(bridge.has(k))return 'P';
+    if(article.has(k))return 'D';
+    if(!useful(w)||grammatical.has(k)||discourse.has(k)||verbOf(w,prev,next))return 'X';
     return 'N';
+  }
+  function concepts(text,norm) {
+    const seq=words(text), out=[];
+    for(let i=0;i<seq.length;i++){
+      const w=seq[i],k=key(w);
+      if(weakModifiers.has(k)||grammatical.has(k)||discourse.has(k))continue;
+      const v=verbOf(w,seq[i-1]||'',seq[i+1]||'');
+      if(v){if(v!=='?'&&!auxiliaries.has(v))out.push([norm(v),i]);}
+      else if(useful(w))out.push([norm(w),i]);
+    }
+    return out;
+  }
+  // Formas nominales sólo si existen en el vocabulario público del corpus.
+  // No se inventan sustantivos mediante sufijos cuando falta evidencia.
+  function nominalForm(lemma) {
+    if(!lemma||lemma==='?'||auxiliaries.has(lemma))return '';
+    const base=lemma.slice(0,-2), end=lemma.slice(-2);
+    const candidates=end==='ar'?[base+'acion',base+'amiento',base+'a',base+'o']:[base+'icion',base+'imiento',base+'ion',base+'ida',base+'ido'];
+    for(const k of candidates)if(observed.has(k)&&nominalEvidence.has(k)&&/(?:cion|sion|miento)$/.test(k))return observed.get(k);
+    return '';
   }
   const path = value => {
     try { return decodeURIComponent(new URL(value, location.origin).pathname).replace(/\/$/, ''); }
@@ -73,43 +164,68 @@
   const intersect = (a,b) => [...a].filter(t=>b.has(t)).length;
   const avg = xs => xs.length ? xs.reduce((a,b)=>a+b,0)/xs.length : 0;
   const clamp = (x,a,b) => Math.max(a,Math.min(b,x));
-  // Sintagmas nominales aproximados y sufijos de atrás hacia delante (§3.1).
-  // Nunca se concatena texto de orígenes diferentes, ni se generan palabras nuevas.
+  // Extraer sintagmas con núcleo nominal; evitar fragmentos discursivos y
+  // reformular un predicado como infinitivo + objeto (o nombre de acción
+  // atestiguado). No hay frases de búsqueda prefabricadas.
   function phrases(text, metadata=false) {
-    const result = new Map();
-    function add(ws) {
-      const value = canonicalText(ws.join(' '));
-      if (!value || value.length > 90 || ws.length > 8 || !useful(ws[0]) || !useful(ws.at(-1)) || /\d{4,}/.test(value)) return;
-      const count = ws.filter(useful).length;
-      if (!count || (count === 1 && ws.length > 1)) return;
-      if (!metadata && /(?:ad[oa]s?|id[oa]s?)$/.test(key(ws[0])) && (ws.length===1 || bridge.has(key(ws[1])))) return;
+    const result=new Map();
+    const add=(ws,action=false)=>{
+      if(!ws.length||ws.length>8)return;
+      const value=canonicalText(ws.join(' '));
+      if(!value||value.length>90||/\d{4,}/.test(value))return;
+      const k=ws.map(key), first=action?1:0;
+      if(k.slice(first).some(t=>discourse.has(t)||grammatical.has(t)))return;
+      if(!useful(ws.at(-1))||bridge.has(k.at(-1))||article.has(k.at(-1)))return;
+      if(!action&&!useful(ws[0]))return;
+      if(action&&(bridge.has(k[1])||article.has(k[1])))return;
+      if(!action&&verbOf(ws[0])&&!nominalEvidence.has(k[0]))return;
+      if(!action&&verbOf(ws[0])&&bridge.has(k[1]))return;
+      const content=ws.slice(first).filter(useful);
+      if(!content.length||!content.some(w=>!adjective(w)||nominalEvidence.has(key(w))))return;
+      if(content.length===1&&ws.length===1&&!metadata&&adjective(ws[0])&&!nominalEvidence.has(k[0]))return;
       inc(result,value);
-    }
-    function chunk(ts) {
-      while (ts.length && !useful(ts.at(-1))) ts.pop();
-      // Máximo cinco términos de contenido; preferir un sintagma completo.
-      if (ts.length > 8 || ts.filter(useful).length > 5) {
-        const cut = ts.findIndex((t,i)=>i>0 && bridge.has(key(t)));
-        if (cut>0) {chunk(ts.slice(0,cut)); chunk(ts.slice(cut+1).filter((t,i)=>i!==0 || !article.has(key(t))));}
-        else {for(let j=0;j<ts.length;j+=4) chunk(ts.slice(j,j+4));}
-        return;
+    };
+    function emit(chunk,lemma) {
+      while(chunk.length&&(bridge.has(key(chunk.at(-1)))||article.has(key(chunk.at(-1)))))chunk.pop();
+      while(chunk.length&&weakModifiers.has(key(chunk[0])))chunk.shift();
+      if(!chunk.length)return;
+      // No cortar sintagmas largos en posiciones arbitrarias: dividir por
+      // complementos y emitir únicamente fragmentos con límites naturales.
+      const parts=[];let start=0;
+      for(let i=0;i<chunk.length;i++)if(bridge.has(key(chunk[i]))){parts.push([start,i]);start=i+1;if(article.has(key(chunk[start])))start++;}
+      parts.push([start,chunk.length]);
+      if(chunk.length<=8&&chunk.filter(useful).length<=5)add(chunk);
+      for(const [from,to] of parts){const sub=chunk.slice(from,to);if(sub.length&&sub.length<=5)add(sub);}
+      // Sufijos nominales, sin empezar en adjetivo ni cortar un complemento.
+      for(let i=1;i<chunk.length;i++)if(!adjective(chunk[i])&&kind(chunk[i],chunk[i-1],chunk[i+1])==='N'&&
+        !article.has(key(chunk[i-1]))&&!bridge.has(key(chunk[i-1]))&&chunk.length-i<=6&&
+        (chunk.length-i>1||nominalEvidence.has(key(chunk[i]))||/^[A-Z]/.test(chunk[i])))add(chunk.slice(i));
+      if(lemma&&lemma!=='?'&&!auxiliaries.has(lemma)&&chunk.length<=6){
+        add([lemma,...chunk],true);
+        const noun=nominalForm(lemma);if(noun)add([noun,'de',...chunk]);
       }
-      for (let i=0;i<ts.length;i++) if (useful(ts[i])) add(ts.slice(i));
     }
-    for (const s of segment(text)) {
-      const ts = words(s);
-      let current=[], prior='X';
-      const flush=()=>{if(current.length) chunk(current); current=[]; prior='X';};
-      for (let i=0;i<ts.length;i++) {
-        const w=ts[i], tag=kind(w,prior);
-        if (tag==='N') {current.push(w); prior='N';}
-        else if (tag==='P' && current.length && prior==='N' && i+1<ts.length && (kind(ts[i+1],'P')==='N' || (article.has(key(ts[i+1])) && kind(ts[i+2]||'','P')==='N'))) {current.push(w);prior='P';}
-        else if (tag==='D' && prior==='P') {current.push(w);prior='D';}
-        else flush();
+    for(const sentence of segment(text)){
+      // Locuciones de finalidad, contraste, etc., son fronteras sintácticas,
+      // no conceptos. Las reglas no dependen de ningún artículo concreto.
+      const pieces=sentence.split(/\b(?:con el fin de|a fin de|con el objetivo de|con la intenci[oó]n de|de modo que|de manera que|en lugar de|a pesar de|por lo tanto|por ejemplo|sin embargo|es decir|ya que|puesto que|debido a que|gracias a que|si bien|as[ií] como|en cuanto a|en relaci[oó]n con)\b/giu);
+      for(const part of pieces){
+        const ts=words(part);let current=[],lemma='',prior='X';
+        const flush=()=>{if(current.length)emit(current,lemma);current=[];lemma='';prior='X';};
+        for(let i=0;i<ts.length;i++){
+          const w=ts[i],k=key(w),prev=ts[i-1]||'',next=ts[i+1]||'';
+          const verb=verbOf(w,prev,next);
+          if(verb&&!article.has(k)&&!bridge.has(k)){flush();lemma=verb;continue;}
+          const tag=kind(w,prev,next);
+          if(tag==='N'){current.push(w);prior='N';}
+          else if(tag==='P'&&current.length&&prior==='N'&&['de','del','en','con','para','por','of','in','with','for'].includes(k)&&
+            (kind(next,w,ts[i+2])==='N'||(article.has(key(next))&&kind(ts[i+2]||'',next,ts[i+3])==='N'))){current.push(w);prior='P';}
+          else if(tag==='D'&&prior==='P'){current.push(w);prior='D';}
+          else if(!current.length&&(tag==='D'||weakModifiers.has(k))){continue;}
+          else flush();
+        }
+        flush();
       }
-      flush();
-      // Los metadatos editoriales ya son fragmentos seleccionados por el autor.
-      if (metadata && ts.length<=8 && ts.every((w,i)=>kind(w,i?kind(ts[i-1],'X'):'X')!=='X')) add(ts);
     }
     return result;
   }
@@ -134,13 +250,14 @@
         add(buffer);
       }
     }
+    prepareMorphology(raw);
     const vocab=new Set(raw.flatMap(d=>words(d.text).filter(useful).map(key)));
     const norm=w=>root(key(w),vocab);
     const termCount=new Map(), phraseCount=new Map(), df=new Map();
     let total=0;
     const docs=raw.map(d=>{
       const seq=words(d.text); const pos=new Map();
-      seq.forEach((w,i)=>{if(useful(w)){const t=norm(w);if(!pos.has(t))pos.set(t,[]);pos.get(t).push(i);inc(termCount,t);total++;}});
+      for(const [t,i] of concepts(d.text,norm)){if(!pos.has(t))pos.set(t,[]);pos.get(t).push(i);inc(termCount,t);total++;}
       for(const t of pos.keys())inc(df,t);
       const ps=phrases(d.text,d.meta);
       for(const [p,n] of ps)inc(phraseCount,p,n);
@@ -154,7 +271,7 @@
     const own=c.store.find(d=>d?.url && path(d.url)===ownUrl);
     const title=own?.title || document.querySelector('article.page meta[itemprop="headline"]')?.content || '';
     const tags=Array.isArray(own?.tags)?own.tags:[];
-    const terms = s=>new Set(words(s).filter(useful).map(c.norm));
+    const terms = s=>new Set(concepts(s,c.norm).map(([t])=>t));
     const pc=t=>( (c.termCount.get(t)||0)+.5 )/(c.total+.5*Math.max(1,c.termCount.size));
     const idf=t=>1+Math.log((c.docs.length+1)/((c.df.get(t)||0)+1));
     // A weighted bag of concepts: the recent selection/copy is evidence only.
@@ -169,7 +286,7 @@
     // Local public passages cover new or unindexed content. No selection or
     // clipboard strings are ever used as candidate material.
     const local=(context.passages||[]).filter(p=>p?.text).slice(0,10).map(p=>{
-      const seq=words(p.text);const pos=new Map();seq.forEach((w,i)=>{if(useful(w)){const t=c.norm(w);if(!pos.has(t))pos.set(t,[]);pos.get(t).push(i);}});
+      const seq=words(p.text);const pos=new Map();for(const [t,i] of concepts(p.text,c.norm)){if(!pos.has(t))pos.set(t,[]);pos.get(t).push(i);}
       return {url:ownUrl,text:p.text,blockId:p.blockId,local:true,meta:false,pos,ps:phrases(p.text),len:Math.max(1,[...pos.values()].reduce((n,v)=>n+v.length,0)),rawLen:seq.length};
     });
     // Dirichlet-smoothed term/document + collection factors (paper eq. 10).
@@ -235,8 +352,10 @@
       const multi=ts.length>1? 1.1+Math.min(3,ts.length-1)*.22 : -1.2;
       // Adjetivos aislados y participios suelen ser consultas incompletas.
       const isolatedModifier=ts.length===1&&!p.meta&&/(?:ad[oa]s?|id[oa]s?|os[oa]s?|iv[oa]s?|ic[oa]s?|ent[eo]s?)$/.test(fold(p.text)) ? 1.3 : 0;
-      const natural=p.meta?.65:0;
-      p.score=direct*.48+joint+2*cross-isolatedModifier+Math.log1p(covered*6)*.65+multi+natural+specificity*.13+Math.log1p(p.support)*.12+(other?.2:0);
+      const action=verbOf(words(p.text)[0]||'');
+      const natural=(p.meta?.65:0)+(action&&action!=='?'&&!auxiliaries.has(action)?1.4:0);
+      const generic=ts.length===1&&!p.meta?1.05:0;
+      p.score=direct*.48+joint+2*cross-isolatedModifier-generic+Math.log1p(covered*6)*.65+multi+natural+specificity*.13+Math.log1p(p.support)*.12+(other?.2:0);
       if(ts.length===1 && p.text.length<4)p.score-=.6;
       p.source=primary?.value>0?primary.source:'reading_position';p.blockId=primary?.value>0?(primary.blockId||context.blockId):context.blockId;
       ranked.push(p);
@@ -252,7 +371,11 @@
         const coverage=top&&Array.isArray(top.covered)&&Array.isArray(r.groups)&&r.groups.length?top.covered.length/r.groups.length: hits.length? .5:0;
         p.score+=hits.length? .65+coverage*.65:-4;
         if(hits.some(h=>c.store[h.ref]?.url&&path(c.store[h.ref].url)!==ownUrl))p.score+=.5;
-        if(!hits.length)p.invalid=true;
+        // No mostrar consultas que sólo coinciden con una palabra accidental.
+        // En reformulaciones verbales el objeto puede ser la evidencia principal.
+        const action=verbOf(words(p.text)[0]||'');
+        const bestCoverage=Array.isArray(r.groups)&&r.groups.length?Math.max(0,...hits.slice(0,8).map(h=>Array.isArray(h.covered)?h.covered.length/r.groups.length:0)):coverage;
+        if(!hits.length||bestCoverage<(action&&action!=='?'?Math.max(.5,1-1/Math.max(1,r.groups?.length||1)):.75))p.invalid=true;
       }catch(_){/* corpus ranking remains available */}
     }
     const chosen=[];
@@ -260,7 +383,7 @@
     while(chosen.length<4){
       let best=null,bestScore=-Infinity;
       for(const p of finalists){
-        if(p.invalid||chosen.includes(p))continue;
+        if(p.invalid||chosen.includes(p)||p.score<1.2)continue;
         const similarities=chosen.map(q=>{const n=intersect(p.ts,q.ts);return {contain:n/Math.min(p.ts.size,q.ts.size),jaccard:n/(p.ts.size+q.ts.size-n)};});
         if(similarities.some(v=>v.contain>=.8))continue;
         const score=p.score-2.2*Math.max(0,...similarities.map(v=>v.jaccard));
