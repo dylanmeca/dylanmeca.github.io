@@ -2,6 +2,11 @@
 layout: default
 ---
 {%- assign locale = page.locale | default: layout.locale | default: site.locale %}
+{%- assign track_article = false -%}
+{%- if page.collection == "posts" and site.article_analytics.enabled and site.analytics.provider == "google-gtag" and site.analytics.google.tracking_id and page.analytics != false and jekyll.environment == "production" -%}
+  {%- assign track_article = true -%}
+{%- endif %}
+
 
 {% if page.header.overlay_color or page.header.overlay_image or page.header.image %}
   {% include page__hero.html locale=locale %}
@@ -40,7 +45,7 @@ layout: default
         </header>
       {% endunless %}
 
-      <section class="page__content e-content" itemprop="text">
+      <section class="page__content e-content" itemprop="text"{% if track_article %} data-article-analytics data-article-id="{{ page.id | default: page.url | escape }}" data-article-url="{{ page.url | relative_url | escape }}" data-ga-id="{{ site.analytics.google.tracking_id | escape }}" data-words-per-minute="{{ page.words_per_minute | default: site.words_per_minute | default: 200 }}" data-heartbeat="{{ site.article_analytics.heartbeat_seconds | default: 15 }}" data-idle="{{ site.article_analytics.idle_seconds | default: 90 }}" data-max-events="{{ site.article_analytics.max_local_events | default: 1000 }}" data-debug="{{ site.article_analytics.debug | default: false }}"{% endif %}>
         {% if page.toc %}
           <aside class="sidebar__right {% if page.toc_sticky %}sticky{% endif %}">
             <nav class="toc" aria-label="Table of contents">
@@ -49,7 +54,7 @@ layout: default
             </nav>
           </aside>
         {% endif %}
-        {{ content }}
+        {% if track_article %}<div data-article-body>{{ content }}</div>{% else %}{{ content }}{% endif %}
         {% if page.link %}<div><a href="{{ page.link }}" class="btn btn--primary">{{ site.data.ui-text[locale].ext_link_label | default: "Direct Link" }}</a></div>{% endif %}
       </section>
 
