@@ -125,7 +125,7 @@
   }
   // Contexto del buscador: construir el índice de bloques solo al necesitarlo.
   // Las cadenas de selección y copia nunca se guardan ni se envían a GA4.
-  let blocks = null, blockMap = new Map(), lastBlock = null;
+  let blocks = null, blockMap = new Map();
   let recentSelection = null, recentCopy = null, selectionKey = '', selectionTimer = 0;
   function indexContent() {
     if (blocks) return;
@@ -139,7 +139,7 @@
       if (!el || !body.contains(el)) el = parent.closest('div,section') || body;
       if (!body.contains(el)) el = body;
       if (!grouped.has(el)) grouped.set(el, []);
-      grouped.get(el).push(node.nodeValue);
+      grouped.get(el).push(node);
     }
     body.querySelectorAll('pre,img').forEach(el => { if (!el.closest(excluded) && !grouped.has(el)) grouped.set(el, []); });
     const ordered = [...grouped].sort((a,b) => a[0] === b[0] ? 0 : a[0].compareDocumentPosition(b[0]) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
@@ -147,7 +147,12 @@
     for (const [el, texts] of ordered) {
       const tag = el.tagName.toLowerCase(), heading = /^h[1-6]$/.test(tag);
       if (heading) section++;
-      const b = {el, id:'b'+(blocks.length+1), section:'s'+section, heading, text:tag === 'pre' || tag === 'img' ? '' : texts.join(' ')};
+      const spans = []; let text = '';
+      if (tag !== 'pre' && tag !== 'img') for (const node of texts) {
+        if (text) text += ' ';
+        const start = text.length; text += node.nodeValue; spans.push({node,start,end:text.length});
+      }
+      const b = {el, id:'b'+(blocks.length+1), section:'s'+section, heading, text, spans};
       blocks.push(b); blockMap.set(el,b);
     }
   }
@@ -171,45 +176,93 @@
     const block = blockFor(a);
     if (!block) return;
     const key = block.id + ':' + range.startOffset + ':' + range.endOffset + ':' + text;
-    const signal = {text, blockId:block.id, at:now()};
+    let selectionY = null;
+    try {const rect=range.getBoundingClientRect(); if(rect.height>0)selectionY=(rect.top+rect.bottom)/2;}catch(_){}
+    const signal = {text, blockId:block.id, at:now(), scrollY:window.scrollY||0, selectionY};
     if (selectionKey !== key) { recentSelection = signal; activity(); }
     selectionKey = key;
     if (copy) { recentCopy = signal; activity(); }
   }
+  // Aproximación de la línea de lectura: no es seguimiento ocular.
+  // Sólo se examina la geometría al abrir el buscador, no durante cada scroll.
+  function focusedText(block, rect, top, bottom, anchor) {
+    const text = block.text;
+    if (text.length <= 600 && rect.top >= top && rect.bottom <= bottom) return text.trim();
+    const y = Math.max(top + 1, rect.top + 1, Math.min(anchor, bottom - 1, rect.bottom - 1));
+    const x = Math.max(1, Math.min(innerWidth - 1, rect.left + Math.min(rect.width * .35, 180)));
+    let offset = Math.round(text.length * Math.max(0, Math.min(1, (y-rect.top)/Math.max(1,rect.height))));
+    try {
+      const caret = document.caretPositionFromPoint?.(x,y);
+      const range = caret ? null : document.caretRangeFromPoint?.(x,y);
+      const node = caret?.offsetNode || range?.startContainer;
+      const span = block.spans.find(s=>s.node===node);
+      if (span) offset = span.start + Math.min(span.end-span.start, caret?.offset ?? range.startOffset);
+    } catch (_) {}
+    // Seleccionar oraciones cercanas a la línea, sin cortar palabras.
+    let segments;
+    try { segments = [...new Intl.Segmenter(document.documentElement.lang || 'es',{granularity:'sentence'}).segment(text)].map(s=>({start:s.index,end:s.index+s.segment.length})); }
+    catch (_) { segments = [...text.matchAll(/[^.!?]+[.!?]*/g)].map(m=>({start:m.index,end:m.index+m[0].length})); }
+    if (!segments.length) segments=[{start:0,end:text.length}];
+    // Dividir oraciones excepcionalmente largas en tramos de palabras.
+    segments = segments.flatMap(s=>{
+      if(s.end-s.start<=600)return [s];
+      const parts=[];let start=s.start;
+      while(start<s.end){let end=Math.min(s.end,start+450);if(end<s.end){const gap=text.lastIndexOf(' ',end);if(gap>start+100)end=gap+1;}parts.push({start,end});start=end;}
+      return parts;
+    });
+    const i=Math.max(0,segments.findIndex(s=>offset>=s.start&&offset<=s.end));
+    const visible = s => {
+      // Cuando el navegador lo permite, comprobar la posición real del texto.
+      try {
+        const first=block.spans.find(v=>s.start<v.end), last=block.spans.find(v=>s.end<=v.end);
+        if(first&&last){const r=document.createRange();r.setStart(first.node,Math.max(0,s.start-first.start));r.setEnd(last.node,Math.max(0,s.end-last.start));const rs=[...r.getClientRects()];return rs.some(v=>v.bottom>top&&v.top<bottom);}
+      } catch (_) {}
+      // Respaldo para navegadores sin geometría de Range.
+      return rect.top+rect.height*s.end/text.length>top && rect.top+rect.height*s.start/text.length<bottom;
+    };
+    const chosen=[i];
+    if(!visible(segments[i]))return '';
+    for(const j of [i-1,i+1])if(segments[j]&&visible(segments[j])&&segments[Math.max(...chosen,j)].end-segments[Math.min(...chosen,j)].start<=600)chosen.push(j);
+    return text.slice(segments[Math.min(...chosen)].start,segments[Math.max(...chosen)].end).trim();
+  }
   function snapshot() {
-    if (ended) return null;
+    if (ended || document.hidden || searchOpen() || !body.getClientRects().length) return null;
     rememberSelection(); indexContent();
-    let current = lastBlock;
-    if (!document.hidden && !searchOpen() && body.getClientRects().length) {
-      const head = document.querySelector('.masthead');
-      const top = head && ['fixed','sticky'].includes(getComputedStyle(head).position) ? Math.max(0, Math.min(innerHeight, head.getBoundingClientRect().bottom)) : 0;
-      let best = 0;
-      for (const b of blocks) {
-        if (!b.text) continue;
-        const r = b.el.getBoundingClientRect(), a = Math.max(top,r.top), z = Math.min(innerHeight,r.bottom), overlap = z-a;
-        if (r.width <= 0 || r.height <= 0 || r.right <= 0 || r.left >= innerWidth || overlap < Math.min(15,r.height*.5)) continue;
-        const distance = Math.abs((a+z-innerHeight-top)/2)/Math.max(1,innerHeight-top);
-        const weight = overlap*Math.max(.25,1-1.4*distance);
-        if (weight > best) { best=weight; current=b; }
-      }
+    const head = document.querySelector('.masthead');
+    const top = head && ['fixed','sticky'].includes(getComputedStyle(head).position) ? Math.max(0, Math.min(innerHeight, head.getBoundingClientRect().bottom)) : 0;
+    const bottom = innerHeight, anchor = top + (bottom-top)*.42;
+    const visible = [];
+    for(const b of blocks){
+      if(!b.text)continue;
+      const r=b.el.getBoundingClientRect(), a=Math.max(top,r.top), z=Math.min(bottom,r.bottom);
+      if(r.width<=0||r.height<=0||r.right<=0||r.left>=innerWidth||z-a<Math.min(15,r.height*.5))continue;
+      const distance = anchor<a ? a-anchor : anchor>z ? anchor-z : 0;
+      visible.push({b,r,distance});
     }
-    lastBlock = current;
-    const index = blocks.indexOf(current), local = b => b?.text ? {blockId:b.id,text:b.text.slice(0,3500)} : null;
-    const signals = [];
-    for (const [source,signal,base] of [['text_copy',recentCopy,12],['text_selection',recentSelection,10]]) {
-      if (!signal) continue;
-      const age = (now()-signal.at)/1000, i = blocks.findIndex(b=>b.id===signal.blockId);
-      if (age > 180) continue;
-      const distance = index < 0 || i < 0 ? 0 : Math.abs(index-i);
-      const weight = base*Math.exp(-age/75)/(1+Math.max(0,distance-2)*.35);
-      if (weight >= 1) signals.push({source,text:signal.text,blockId:signal.blockId,weight});
+    visible.sort((a,b)=>a.distance-b.distance || Math.abs((a.r.top+a.r.bottom)/2-anchor)-Math.abs((b.r.top+b.r.bottom)/2-anchor));
+    let focus=visible[0], readingLine=anchor;
+    // Una interacción explícita muy reciente puede identificar otro párrafo
+    // visible mejor que la línea estimada, siempre que no se haya desplazado.
+    const recent=[recentCopy,recentSelection].filter(Boolean).sort((a,b)=>b.at-a.at)[0];
+    if(recent&&now()-recent.at<=15000&&Math.abs((window.scrollY||0)-recent.scrollY)<40){
+      const target=visible.find(v=>v.b.id===recent.blockId);
+      if(target){focus=target;if(recent.selectionY!==null){const y=recent.selectionY+recent.scrollY-(window.scrollY||0);if(y>=top&&y<=bottom)readingLine=y;}}
     }
-    if (current?.text) signals.push({...local(current),source:'reading_position',weight:6});
-    const heading = current && blocks.find(b=>b.section===current.section && b.heading);
-    if (heading && heading!==current) signals.push({...local(heading),source:'section_context',weight:3});
-    const related = new Set([current,...blocks.slice(Math.max(0,index-1),Math.max(0,index+2))]);
-    for (const s of signals) related.add(blocks.find(b=>b.id===s.blockId));
-    return {articleId,articleUrl:canonical.pathname,blockId:current?.id || 'none',sectionId:current?.section || 'none',signals,passages:[...related].map(local).filter(Boolean)};
+    if(!focus)return null; // No inventar contexto al estar fuera del texto.
+    const current=focus.b;
+    const text=focusedText(current,focus.r,top,bottom,readingLine);
+    if(!text)return null;
+    const normalized=s=>s.normalize('NFC').toLocaleLowerCase('es').replace(/\s+/g,' ').trim();
+    const signals=[{source:'reading_position',text,blockId:current.id,weight:6}];
+    // Una selección/copia sólo refuerza el fragmento actual. No arrastrar
+    // intereses de otros párrafos ni del resto del artículo.
+    for(const [source,signal,base] of [['text_copy',recentCopy,12],['text_selection',recentSelection,10]]){
+      if(!signal||signal.blockId!==current.id)continue;
+      const age=(now()-signal.at)/1000;
+      if(age>45||!normalized(text).includes(normalized(signal.text)))continue;
+      signals.push({source,text:signal.text,blockId:current.id,weight:base*Math.exp(-age/30)});
+    }
+    return {articleId,articleUrl:canonical.pathname,blockId:current.id,sectionId:current.section,signals,passages:[{blockId:current.id,text}]};
   }
   function track(name, details = {}) {
     if (ended || !suggestionNames.has(name)) return;

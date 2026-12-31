@@ -10,9 +10,8 @@
   /* Adaptación local de Rossiello, Caputo, Basile y Semeraro (2019),
    * Modeling concepts and their relationships for corpus-based query auto-completion,
    * DOI 10.1515/comp-2019-0015, secciones 3.1–3.3.
-   * El contexto de lectura sustituye a Qc, sin prefijo tecleado. Se usan pasajes
-   * como documentos para un corpus pequeño, chunking morfológico ligero ES/EN
-   * en vez de OpenNLP, y factores regularizados (no probabilidades calibradas).
+   * Se conserva la extracción y evaluación lingüística; la selección de
+   * candidatos se restringe al pasaje enfocado y la puntuación es local.
    * No hay consultas, temas, plantillas ni relaciones temáticas predefinidas.
    */
   const fold = value => String(value || '').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
@@ -185,10 +184,6 @@
     for(const k of candidates)if(observed.has(k)&&nominalEvidence.has(k)&&/(?:cion|sion|miento)$/.test(k))return observed.get(k);
     return '';
   }
-  const path = value => {
-    try { return decodeURIComponent(new URL(value, location.origin).pathname).replace(/\/$/, ''); }
-    catch (_) { return String(value || '').replace(/\/$/, ''); }
-  };
   const canonicalText = value => clean(value).toLocaleLowerCase('es').trim();
   const stableId = value => {
     const slug = fold(value).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -260,7 +255,7 @@
     const modelURL = new URL('search-language-model.json',languageURL);
     if (modelURL.origin === location.origin) { modelLoading=true; fetch(modelURL.href,{credentials:'same-origin'}).then(r=>{
       if(!r.ok)throw Error('model unavailable');return r.json();
-    }).then(raw=>{const m=decodeModel(raw);if(m.version===1&&m.kn&&m.lex&&m.trans&&m.patterns){m.kn.vocabSize=Object.keys(m.kn.cont).length;m.hasTags=Object.keys(m.tags||{}).length>0;languageModel=m;cached=null;}}).catch(()=>{}).finally(()=>{modelLoading=false;if(open&&snapshot&&!items.length){items=suggestions(snapshot);render();sync();}}); }
+    }).then(raw=>{const m=decodeModel(raw);if(m.version===1&&m.kn&&m.lex&&m.trans&&m.patterns){m.kn.vocabSize=Object.keys(m.kn.cont).length;m.hasTags=Object.keys(m.tags||{}).length>0;languageModel=m;}}).catch(()=>{}).finally(()=>{modelLoading=false;if(open&&snapshot&&!items.length){items=suggestions(snapshot);render();sync();}}); }
   }
   const entry=(o,k)=>o&&Object.prototype.hasOwnProperty.call(o,k)?o[k]:undefined;
   function knProbability(a,b,w){
@@ -450,167 +445,62 @@
     return result;
   }
 
-  let cached = null;
-  function corpus() {
-    const store = Array.isArray(window.store) ? window.store : [];
-    if (cached && cached.store===store && cached.size===store.length) return cached;
-    const raw=[];
-    for (const doc of store) {
-      if (!doc?.url || doc.ai_source===false) continue;
-      const url=path(doc.url);
-      const add=(text,meta=false)=>{if(typeof text==='string' && text.trim()) raw.push({url,text:text.slice(0,4000),meta});};
-      add(doc.title,true);
-      for(const text of [...(Array.isArray(doc.headings)?doc.headings:[]),...(Array.isArray(doc.tags)?doc.tags:[]),...(Array.isArray(doc.categories)?doc.categories:[])]) add(text,true);
-      const excerpt=String(doc.excerpt||doc.description||'');
-      // Mantener límites de párrafos; limitar únicamente pasajes patológicamente largos.
-      for(const p of excerpt.split(/\n+/).filter(Boolean)) {
-        const sentences=p.match(/[^.!?]+[.!?]*/g)||[p];
-        let buffer='';
-        for(const sentence of sentences) {if(buffer.length+sentence.length>1400 && buffer) {add(buffer);buffer='';} buffer+=' '+sentence;}
-        add(buffer);
-      }
-    }
-    prepareMorphology(raw);
-    const vocab=new Set(raw.flatMap(d=>words(d.text).filter(useful).map(key)));
-    const norm=w=>root(fold(entry(languageModel?.lemmas,key(w))||w),vocab);
-    const termCount=new Map(), phraseCount=new Map(), df=new Map();
-    let total=0;
-    const docs=raw.map(d=>{
-      const seq=words(d.text); const pos=new Map();
-      for(const [t,i] of concepts(d.text,norm)){if(!pos.has(t))pos.set(t,[]);pos.get(t).push(i);inc(termCount,t);total++;}
-      for(const t of pos.keys())inc(df,t);
-      const ps=phrases(d.text,d.meta);
-      for(const [p,n] of ps)inc(phraseCount,p,n);
-      return {...d,pos,ps,len:Math.max(1,[...pos.values()].reduce((n,v)=>n+v.length,0)),rawLen:seq.length};
-    });
-    return cached={store,size:store.length,docs,termCount,phraseCount,df,total:Math.max(1,total),norm};
-  }
   function suggestions(context) {
-    const c=corpus();
-    const ownUrl=path(context.articleUrl);
-    const own=c.store.find(d=>d?.url && path(d.url)===ownUrl);
-    const title=own?.title || document.querySelector('article.page meta[itemprop="headline"]')?.content || '';
-    const tags=Array.isArray(own?.tags)?own.tags:[];
-    const terms = s=>new Set(concepts(s,c.norm).map(([t])=>t));
-    const pc=t=>( (c.termCount.get(t)||0)+.5 )/(c.total+.5*Math.max(1,c.termCount.size));
-    const idf=t=>1+Math.log((c.docs.length+1)/((c.df.get(t)||0)+1));
-    // A weighted bag of concepts: the recent selection/copy is evidence only.
-    const signals=[...(context.signals||[]),{source:'article_context',text:[title,...tags].join(' '),blockId:context.blockId,weight:2}]
-      .map(s=>({...s,ts:terms(s.text),normalized:' '+fold(clean(s.text))+' '})).filter(s=>s.ts.size && Number.isFinite(s.weight) && s.weight>0);
-    const weights=new Map();
-    for(const s of signals)for(const t of s.ts)inc(weights,t,s.weight/Math.sqrt(s.ts.size)*idf(t));
-    const seeds=[...weights].sort((a,b)=>b[1]-a[1]).slice(0,12);
-    if (!seeds.length) return [];
-    const denom=seeds.reduce((n,v)=>n+v[1],0);
-    const qweights=new Map(seeds.map(([t,w])=>[t,w/denom]));
-    // Local public passages cover new or unindexed content. No selection or
-    // clipboard strings are ever used as candidate material.
-    const local=(context.passages||[]).filter(p=>p?.text).slice(0,10).map(p=>{
-      const seq=words(p.text);const pos=new Map();for(const [t,i] of concepts(p.text,c.norm)){if(!pos.has(t))pos.set(t,[]);pos.get(t).push(i);}
-      return {url:ownUrl,text:p.text,blockId:p.blockId,local:true,meta:false,pos,ps:phrases(p.text),len:Math.max(1,[...pos.values()].reduce((n,v)=>n+v.length,0)),rawLen:seq.length};
-    });
-    // Dirichlet-smoothed term/document + collection factors (paper eq. 10).
-    // μ is scaled for short blog passages, not the paper's Wikipedia abstracts.
-    const mu=45, sigma=12;
-    const lift=(t,d)=>Math.log(((d.pos.get(t)?.length||0)+mu*pc(t))/(d.len+mu)/pc(t));
-    const docs=[...c.docs,...local];
-    const rankedDocs=docs.map(d=>{
-      let score=0,match=0;
-      for(const [t,w] of qweights){score+=w*lift(t,d);if(d.pos.has(t))match+=w;}
-      return {d,score:score+2*match+(d.local?.3:0),match};
-    }).filter(x=>x.match>0).sort((a,b)=>b.score-a.score);
-    const relevant=rankedDocs.slice(0,12);
-    // Include the exact reading block even when the corpus retrieval prefers another post.
-    for(const x of rankedDocs.filter(x=>x.d.local&&x.d.blockId===context.blockId))if(!relevant.includes(x))relevant.push(x);
-    if(!relevant.length)return [];
-    const pool=new Map();
-    for(const {d} of relevant)for(const [text,n] of d.ps){
-      const ts=terms(text);if(!ts.size)continue;
-      const id=stableId(text);let p=pool.get(id);
-      if(!p){p={id,text,ts,support:0,meta:false};pool.set(id,p);}
-      p.support+=n;p.meta ||= d.meta;
-    }
-    function proximity(a,b,d){
-      const x=d.pos.get(a),y=d.pos.get(b);if(!x||!y||a===b)return 0;
-      let i=0,j=0,min=Infinity;
-      while(i<x.length&&j<y.length){min=Math.min(min,Math.abs(x[i]-y[j]));if(x[i]<y[j])i++;else j++;}
-      return Math.exp(-min*min/(2*sigma*sigma));
-    }
-    const maxDocScore=relevant[0].score;
-    const docWeights=relevant.map(({score})=>Math.exp(clamp(score-maxDocScore,-15,0)));
-    const sumDocWeight=docWeights.reduce((a,b)=>a+b,0);
+    // El único origen de candidatos es el fragmento público enfocado.
+    // Ni los títulos, ni las etiquetas, ni otros documentos pueden añadir temas.
+    const focus=(context.passages||[]).find(p=>p.blockId===context.blockId && p.text);
+    if(!focus)return [];
+    const text=focus.text.slice(0,3500), normalized=' '+fold(clean(text))+' ';
+    prepareMorphology([{text,meta:false}]);
+    const vocab=new Set(words(text).filter(useful).map(key));
+    const norm=w=>root(fold(entry(languageModel?.lemmas,key(w))||w),vocab);
+    const terms=s=>new Set(concepts(s,norm).map(([t])=>t));
+    const localTerms=terms(text);
+    if(!localTerms.size)return [];
+    const signals=(context.signals||[]).filter(s=>s.blockId===focus.blockId&&s.source!=='reading_position'&&normalized.includes(' '+fold(clean(s.text))+' '))
+      .map(s=>({...s,ts:terms(s.text)})).filter(s=>s.ts.size&&Number.isFinite(s.weight));
+    const frequency=new Map();for(const [t] of concepts(text,norm))inc(frequency,t);
+    const pool=phrases(text);
+    // Extraer también del fragmento seleccionado, ya verificado como parte del
+    // texto público visible; sólo mejora su prioridad local.
+    for(const s of signals)for(const [phrase,n] of phrases(s.text))inc(pool,phrase,n);
     const ranked=[];
-    for(const p of pool.values()){
-      const ts=[...p.ts];
-      const linguistic=languageQuality(p.text);if(!Number.isFinite(linguistic))continue;
-      let direct=0, primary=null;
-      for(const s of signals){
-        const overlap=intersect(p.ts,s.ts)/p.ts.size;
-        const exact=s.normalized.includes(' '+fold(p.text)+' ');
-        const contribution=s.weight*(overlap*(exact?1.2:.7));
-        if(!primary||contribution>primary.value)primary={source:s.source,blockId:s.blockId,value:contribution};
-        direct=Math.max(direct,contribution);
-      }
-      let joint=0, cross=0, covered=0, other=false;
-      for(let i=0;i<relevant.length;i++){
-        const d=relevant[i].d,w=docWeights[i]/sumDocWeight;
-        const occurrence=d.ps.get(p.text)||0;
-        if(!occurrence)continue;
-        // φ(t,d)−φ(t): term/document relevance versus corpus background.
-        const termFactor=avg(ts.map(t=>lift(t,d)));
-        // φ(np,d): smoothed noun phrase frequency, with corpus frequency prior.
-        const phraseFactor=Math.log1p(occurrence*40/(d.len+10));
-        // φ(X,d): Gaussian proximity of context and candidate concepts.
-        let global=0;
-        for(const [q,qw] of qweights)global+=qw*avg(ts.map(t=>q===t?1:proximity(q,t,d)));
-        cross+=w*global;covered+=w;
-        joint+=w*(1.1*termFactor+.8*phraseFactor+3.5*global);
-        other ||= d.url!==ownUrl;
-      }
-      if(!covered || (!direct && cross<.035))continue;
-      // Length normalization and evidence from editorial metadata; no topic rules.
-      const specificity=avg(ts.map(t=>idf(t)));
-      const multi=ts.length>1? 1.1+Math.min(3,ts.length-1)*.22 : -1.2;
-      // Adjetivos aislados y participios suelen ser consultas incompletas.
-      const isolatedModifier=ts.length===1&&!p.meta&&/(?:ad[oa]s?|id[oa]s?|os[oa]s?|iv[oa]s?|ic[oa]s?|ent[eo]s?)$/.test(fold(p.text)) ? 1.3 : 0;
-      const action=verbOf(words(p.text)[0]||'');
-      const natural=(p.meta?.65:0)+(action&&action!=='?'&&!auxiliaries.has(action)?1.4:0);
-      const generic=ts.length===1&&!p.meta?3.0:0;
-      p.score=linguistic+(hasName(words(p.text).map(key))&&!namedSpans.has(fold(p.text))?2.5:0)+direct*.48+joint+2*cross-isolatedModifier-generic+Math.log1p(covered*6)*.65+multi+natural+specificity*.13+Math.log1p(p.support)*.12+(other?.2:0);
-      if(ts.length===1 && p.text.length<4)p.score-=.6;
-      p.source=primary?.value>0?primary.source:'reading_position';p.blockId=primary?.value>0?(primary.blockId||context.blockId):context.blockId;
-      ranked.push(p);
+    for(const [phrase,n] of pool){
+      const ts=terms(phrase), linguistic=languageQuality(phrase);
+      if(!ts.size||!Number.isFinite(linguistic))continue;
+      const overlap=intersect(ts,localTerms)/ts.size;
+      // Una reformulación puede introducir una forma nominal o infinitivo,
+      // pero no se permite que pierda el concepto original del fragmento.
+      if(overlap<.67)continue;
+      const exact=normalized.includes(' '+fold(phrase)+' ');
+      const name=hasName(words(phrase).map(key));
+      if(ts.size===1&&!name&&pool.size>1&&phrase.length<4)continue;
+      const relevance=avg([...ts].map(t=>Math.log1p(frequency.get(t)||0)));
+      let source='reading_position', boost=0;
+      for(const s of signals){const value=s.weight*intersect(ts,s.ts)/ts.size;
+        if(value>boost){boost=value;source=s.source;}}
+      const score=linguistic+overlap*2+relevance*.65+Math.log1p(n)*.25+(exact?1.0:0)+Math.min(ts.size,4)*.65+(name?.5:0)+(ts.size===1&&!name?-1.1:0)+boost*.45;
+      ranked.push({id:stableId(phrase),text:phrase,ts,score,source,blockId:focus.blockId});
     }
     ranked.sort((a,b)=>b.score-a.score||a.id.localeCompare(b.id));
-    const finalists=ranked.slice(0,36);
-    // Verify against the actual search engine, not AI or a parallel search UI.
+    const finalists=ranked.slice(0,24);
+    // Lunr valida utilidad, pero no aporta nuevos términos ni puede eliminar
+    // un concepto legítimo que el usuario podría buscar con la IA existente.
     if(typeof window.dylanMecaSearch?.search==='function')for(const p of finalists){
-      try{
-        const r=window.dylanMecaSearch.search(p.text,{partial:false,exactTitle:true});
-        const hits=r.hits||[];
-        const top=hits[0];
-        const coverage=top&&Array.isArray(top.covered)&&Array.isArray(r.groups)&&r.groups.length?top.covered.length/r.groups.length: hits.length? .5:0;
-        p.score+=hits.length? .65+coverage*.65:-4;
-        if(hits.some(h=>c.store[h.ref]?.url&&path(c.store[h.ref].url)!==ownUrl))p.score+=.5;
-        // No mostrar consultas que sólo coinciden con una palabra accidental.
-        // En reformulaciones verbales el objeto puede ser la evidencia principal.
-        const action=verbOf(words(p.text)[0]||'');
-        const bestCoverage=Array.isArray(r.groups)&&r.groups.length?Math.max(0,...hits.slice(0,8).map(h=>Array.isArray(h.covered)?h.covered.length/r.groups.length:0)):coverage;
-        if(!hits.length||bestCoverage<(action&&action!=='?'?Math.max(.5,1-1/Math.max(1,r.groups?.length||1)):.75))p.invalid=true;
-      }catch(_){/* corpus ranking remains available */}
+      try {const r=window.dylanMecaSearch.search(p.text,{partial:false,exactTitle:true});const hits=r.hits||[];
+        const coverage=Array.isArray(r.groups)&&r.groups.length?Math.max(0,...hits.slice(0,6).map(h=>Array.isArray(h.covered)?h.covered.length/r.groups.length:0)):hits.length?.5:0;
+        p.score+=coverage*.6;
+      }catch(_){}
     }
     const chosen=[];
-    // MMR: select relevance minus redundancy, rejecting contained paraphrases.
-    while(chosen.length<4){
-      let best=null,bestScore=-Infinity;
+    while(chosen.length<4){let best=null,bestScore=-Infinity;
       for(const p of finalists){
-        if(p.invalid||chosen.includes(p)||p.score<1.2)continue;
-        if(chosen.length&&p.score<chosen[0].score-5.5)continue;
-        if(chosen.length>=2&&p.ts.size===1&&!hasName(words(p.text).map(key)))continue;
-        const similarities=chosen.map(q=>{const n=intersect(p.ts,q.ts);return {contain:n/Math.min(p.ts.size,q.ts.size),jaccard:n/(p.ts.size+q.ts.size-n)};});
-        if(similarities.some(v=>v.contain>=.8))continue;
-        const score=p.score-2.2*Math.max(0,...similarities.map(v=>v.jaccard));
-        if(score>bestScore || (score===bestScore&&p.id.localeCompare(best.id)<0)){best=p;bestScore=score;}
+        if(chosen.includes(p)||p.score<3)continue;
+        if(chosen.length&&p.score<chosen[0].score-4)continue;
+        const sim=chosen.map(q=>{const n=intersect(p.ts,q.ts);return {contain:n/Math.min(p.ts.size,q.ts.size),jaccard:n/(p.ts.size+q.ts.size-n)};});
+        if(sim.some(v=>v.contain>=.8))continue;
+        const score=p.score-2*Math.max(0,...sim.map(v=>v.jaccard));
+        if(score>bestScore||(score===bestScore&&p.id.localeCompare(best.id)<0)){best=p;bestScore=score;}
       }
       if(!best)break;chosen.push(best);
     }
@@ -629,18 +519,18 @@
   panel.append(heading,list); form.after(panel);
   let open = false, snapshot = null, pending = null, items = [], shown = false;
   const isOpen = () => overlay.classList.contains('is--visible');
-  const details = (p, position) => ({id:p.id,text:p.text,source:p.source,position,blockId:p.blockId,readingPercentage:snapshot.readingPercentage});
+  const details = p => ({text:p.text});
 
   function sync() {
     const visible = open && !input.value.trim() && items.length > 0;
     panel.hidden = !visible;
     // Una impresión por sugerencia cada vez que vuelve a mostrarse la lista.
-    if (visible && !shown) items.forEach((p,i)=>tracker.track('search_suggestion_view',details(p,i+1)));
+    if (visible && !shown) items.forEach(p=>tracker.track('search_suggestion_view',details(p)));
     shown = visible;
   }
   function render() {
     list.replaceChildren();
-    items.forEach((p,i) => {
+    items.forEach(p => {
       const li = document.createElement('li');
       const button = document.createElement('button'); button.type='button'; button.className='search-context__item';
       const icon = document.createElement('span'); icon.className='fas fa-search search-context__icon'; icon.setAttribute('aria-hidden','true');
@@ -649,7 +539,7 @@
       button.append(icon,text,arrow); li.append(button); list.append(li);
       button.addEventListener('click', () => {
         if (!open || panel.hidden || !snapshot) return;
-        tracker.track('search_suggestion_click',details(p,i+1));
+        tracker.track('search_suggestion_click',details(p));
         input.value = p.text;
         input.focus();
         // El evento nativo input activa Lunr y la vista inteligente existentes.
@@ -662,8 +552,10 @@
   // del artículo y antes de que el enfoque de un botón borre la selección.
   function beforeOpen(event) {
     if (!isOpen() && event.target instanceof Element && event.target.closest('.search__toggle')) {
-      const context = tracker.snapshot();
-      if (context) pending = {context, at:performance.now()};
+      // pointerdown captura antes de que el foco borre la selección; click
+      // sólo se utiliza como alternativa para activación con teclado.
+      if(event.type==='click'&&pending&&performance.now()-pending.at<1500)return;
+      pending = {context:tracker.snapshot(), at:performance.now()};
     }
   }
   document.addEventListener('pointerdown',beforeOpen,true);
@@ -678,7 +570,6 @@
     snapshot = pending && performance.now()-pending.at < 5000 ? pending.context : tracker.snapshot();
     pending = null;
     if (!snapshot) {items=[];render();sync();return;}
-    tracker.track('article_search_open', {blockId:snapshot.blockId,readingPercentage:snapshot.readingPercentage});
     items = modelLoading ? [] : suggestions(snapshot); render(); sync();
   }
   new MutationObserver(update).observe(overlay,{attributes:true,attributeFilter:['class']});
