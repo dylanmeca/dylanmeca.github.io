@@ -51,13 +51,47 @@
   const weakModifiers = set('mejor mejores peor peores mayor mayores menor menores buen buenos buena buenas gran grandes nuevo nuevos nueva nuevas mismo mismos misma mismas otro otros otra otras cierto cierta ciertos ciertas diversos diversas varios varias algunos algunas diferentes distintos distintas determinadas determinados');
   const grammatical = set('cuyo cuya cuyos cuyas cual cuales cuanto cuanta cuantos cuantas quien quienes aunque mientras porque sino pues asimismo ademas obstante embargo tanto mediante segun conforme excepto salvo hacia ante contra durante mediante acerca alrededor junto lejos cerca');
   let verbIndex = new Map(), nominalEvidence = new Set(), observed = new Map();
+  let namedSpans = new Map(), namedTokens = new Map();
+  function collectNames(raw){
+    namedSpans=new Map();namedTokens=new Map();
+    // Capitalized multiword names/titles, inferred from public documents.
+    const cap=w=>/^\p{Lu}[\p{L}\p{M}\p{N}-]*$/u.test(w);
+    for(const d of raw)for(const sentence of segment(d.text)){
+      const ts=words(sentence);
+      for(let i=0;i<ts.length;i++){
+        if(!cap(ts[i]))continue;
+        let j=i+1,n=1;
+        while(j<ts.length&&j-i<8){
+          if(cap(ts[j])){n++;j++;continue;}
+          if((bridge.has(key(ts[j]))||article.has(key(ts[j])))&&cap(ts[j+1]||'')){j++;continue;}
+          break;
+        }
+        if(n<2)continue;
+        const span=ts.slice(i,j),id=span.map(key).join(' ');
+        namedSpans.set(id,span.join(' '));
+        for(const w of span){
+          const k=key(w), row=entry(languageModel?.lex,k);
+          // Common nouns (e.g. datos) remain available as independent concepts.
+          if(!cap(w)||stop.has(k)||bridge.has(k)||row&&((row.NOUN||0)+(row.ADJ||0))>(row.PROPN||0))continue;
+          if(!namedTokens.has(k))namedTokens.set(k,new Set());namedTokens.get(k).add(id);
+        }
+        i=j-1;
+      }
+    }
+  }
+  function intactNames(ks){
+    const seq=' '+ks.join(' ')+' ';
+    return ks.every(k=>!namedTokens.has(k)||[...namedTokens.get(k)].some(n=>seq.includes(' '+n+' ')));
+  }
+  function hasName(ks){const seq=' '+ks.join(' ')+' ';return [...namedSpans.keys()].some(n=>seq.includes(' '+n+' '));}
+
   const regularEndings = {
     ar:'o as a amos ais an e es emos eis en aba abas abamos abais aban e aste o amos asteis aron ara aras aramos arais aran ase ases asemos aseis asen are ares aremos areis aren aria arias ariamos ariais arian ando',
     er:'o es e emos eis en a as amos ais an ia ias iamos iais ian i iste io imos isteis ieron iera ieras ieramos ierais ieran iese ieses iesemos ieseis iesen eria erias eriamos eriais erian iendo',
     ir:'o es e imos is en a as amos ais an ia ias iamos iais ian i iste io imos isteis ieron iera ieras ieramos ierais ieran iese ieses iesemos ieseis iesen iria irias iriamos iriais irian iendo'
   };
   function prepareMorphology(raw) {
-    verbIndex=new Map();nominalEvidence=new Set();observed=new Map();
+    verbIndex=new Map();nominalEvidence=new Set();observed=new Map();collectNames(raw);
     const lemmas=new Set(commonLemmas);
     for(const d of raw)for(const part of segment(d.text)){
       const ts=words(part);for(let i=0;i<ts.length;i++){
@@ -172,13 +206,13 @@
   const avg = xs => xs.length ? xs.reduce((a,b)=>a+b,0)/xs.length : 0;
   const clamp = (x,a,b) => Math.max(a,Math.min(b,x));
   // Modelo compilado localmente. No se envía contexto ni se consulta una API.
-  let languageModel = null;
+  let languageModel = null, modelLoading = false;
   const languageURL = document.currentScript?.src;
   if (languageURL && typeof fetch === 'function') {
     const modelURL = new URL('search-language-model.json',languageURL);
-    if (modelURL.origin === location.origin) fetch(modelURL.href,{credentials:'same-origin'}).then(r=>{
+    if (modelURL.origin === location.origin) { modelLoading=true; fetch(modelURL.href,{credentials:'same-origin'}).then(r=>{
       if(!r.ok)throw Error('model unavailable');return r.json();
-    }).then(m=>{if(m.version===1&&m.kn&&m.lex&&m.trans&&m.patterns){m.kn.vocabSize=Object.keys(m.kn.cont).length;m.hasTags=Object.keys(m.tags||{}).length>0;languageModel=m;cached=null;}}).catch(()=>{});
+    }).then(m=>{if(m.version===1&&m.kn&&m.lex&&m.trans&&m.patterns){m.kn.vocabSize=Object.keys(m.kn.cont).length;m.hasTags=Object.keys(m.tags||{}).length>0;languageModel=m;cached=null;}}).catch(()=>{}).finally(()=>{modelLoading=false;if(open&&snapshot&&!items.length){items=suggestions(snapshot);render();sync();}}); }
   }
   const entry=(o,k)=>o&&Object.prototype.hasOwnProperty.call(o,k)?o[k]:undefined;
   function knProbability(a,b,w){
@@ -229,7 +263,17 @@
     const ws=words(text), ks=ws.map(key);if(!ws.length||ws.length>8)return -Infinity;
     if(ks.some(k=>discourse.has(k)||grammatical.has(k)))return -Infinity;
     if(bridge.has(ks[0])||article.has(ks[0])||weakModifiers.has(ks[0])||bridge.has(ks.at(-1))||article.has(ks.at(-1)))return -Infinity;
+    if(!intactNames(ks))return -Infinity;
+    if(namedSpans.has(ks.join(' ')))return 2.2;
+    // Protect proper-name spans before POS tagging; they may be foreign titles.
     const tags=tagSequence(ws), action=tags[0]==='VERB';
+    const seq=' '+ks.join(' ')+' ';
+    for(const n of namedSpans.keys())if(seq.includes(' '+n+' ')){
+      const parts=n.split(' ');for(let j=0;j<=ks.length-parts.length;j++)if(parts.every((k,i)=>ks[j+i]===k))for(let i=0;i<parts.length;i++)tags[j+i]='PROPN';
+    }
+    // Participial relative clauses after a name are not nominal queries.
+    if(hasName(ks)&&ks.some((k,i)=>tags[i]!=='PROPN'&&(languageModel?.participles?.[k]||/(?:ad[oa]s?|id[oa]s?)$/.test(k))))return -Infinity;
+
     if(action){const lemma=entry(languageModel?.lemmas,ks[0])||verbOf(ws[0]);if(!lemma||lemma==='?'||fold(lemma)!==ks[0]||auxiliaries.has(ks[0]))return -Infinity;}
     if(tags.some((t,i)=>['X','AUX','PRON','SCONJ','CCONJ','ADV','INTJ','PUNCT'].includes(t)||(t==='VERB'&&i!==0)))return -Infinity;
     if(!tags.some(t=>t==='NOUN'||t==='PROPN'))return -Infinity;
@@ -330,6 +374,22 @@
           else flush();
         }
         flush();
+      }
+    }
+    // Retain whole named expressions with an attested nominal complement.
+    // Do not splice across sentence boundaries or invent words.
+    for(const sentence of segment(text)){
+      const ts=words(sentence),ks=ts.map(key),tags=tagSequence(ts);
+      for(const [name,surface] of namedSpans){
+        const ns=name.split(' ');
+        for(let i=0;i<=ks.length-ns.length;i++){
+          if(!ns.every((w,j)=>ks[i+j]===w))continue;
+          if(surface.length<=90)inc(result,canonicalText(surface));
+          if(i>=2&&bridge.has(ks[i-1])&&['NOUN','PROPN'].includes(tags[i-2])){
+            const phrase=canonicalText(ts.slice(i-2,i+ns.length).join(' '));
+            if(phrase.length<=90&&Number.isFinite(languageQuality(phrase)))inc(result,phrase);
+          }
+        }
       }
     }
     composePhrases(text,result);
@@ -462,8 +522,8 @@
       const isolatedModifier=ts.length===1&&!p.meta&&/(?:ad[oa]s?|id[oa]s?|os[oa]s?|iv[oa]s?|ic[oa]s?|ent[eo]s?)$/.test(fold(p.text)) ? 1.3 : 0;
       const action=verbOf(words(p.text)[0]||'');
       const natural=(p.meta?.65:0)+(action&&action!=='?'&&!auxiliaries.has(action)?1.4:0);
-      const generic=ts.length===1&&!p.meta?1.05:0;
-      p.score=linguistic+direct*.48+joint+2*cross-isolatedModifier-generic+Math.log1p(covered*6)*.65+multi+natural+specificity*.13+Math.log1p(p.support)*.12+(other?.2:0);
+      const generic=ts.length===1&&!p.meta?3.0:0;
+      p.score=linguistic+(hasName(words(p.text).map(key))&&!namedSpans.has(fold(p.text))?2.5:0)+direct*.48+joint+2*cross-isolatedModifier-generic+Math.log1p(covered*6)*.65+multi+natural+specificity*.13+Math.log1p(p.support)*.12+(other?.2:0);
       if(ts.length===1 && p.text.length<4)p.score-=.6;
       p.source=primary?.value>0?primary.source:'reading_position';p.blockId=primary?.value>0?(primary.blockId||context.blockId):context.blockId;
       ranked.push(p);
@@ -492,6 +552,8 @@
       let best=null,bestScore=-Infinity;
       for(const p of finalists){
         if(p.invalid||chosen.includes(p)||p.score<1.2)continue;
+        if(chosen.length&&p.score<chosen[0].score-5.5)continue;
+        if(chosen.length>=2&&p.ts.size===1&&!hasName(words(p.text).map(key)))continue;
         const similarities=chosen.map(q=>{const n=intersect(p.ts,q.ts);return {contain:n/Math.min(p.ts.size,q.ts.size),jaccard:n/(p.ts.size+q.ts.size-n)};});
         if(similarities.some(v=>v.contain>=.8))continue;
         const score=p.score-2.2*Math.max(0,...similarities.map(v=>v.jaccard));
@@ -564,7 +626,7 @@
     pending = null;
     if (!snapshot) {items=[];render();sync();return;}
     tracker.track('article_search_open', {blockId:snapshot.blockId,readingPercentage:snapshot.readingPercentage});
-    items = suggestions(snapshot); render(); sync();
+    items = modelLoading ? [] : suggestions(snapshot); render(); sync();
   }
   new MutationObserver(update).observe(overlay,{attributes:true,attributeFilter:['class']});
   input.addEventListener('input',sync);
