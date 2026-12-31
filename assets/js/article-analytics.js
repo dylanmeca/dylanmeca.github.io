@@ -126,6 +126,8 @@
   let sentProgress = new Set(), sentReadingProgress = new Set();
   let previousSelection = '', lastFinal = false, hidden = false;
   let totals = {};
+  // Contexto efímero para el buscador: nunca se guarda el texto seleccionado.
+  let recentSelection = null, recentCopy = null, activeSearchSelectionKey = '';
 
   // Cada nodo de texto pertenece a un solo bloque: no se vuelven a contar listas
   // o citas que contengan párrafos. El código se mide como exposición, no como prosa.
@@ -162,7 +164,7 @@
       const count = kind === 'code' || kind === 'image' ? 0 : words(text);
       const index = blocks.length + 1;
       const b = {
-        el, id: 'b' + index, section, paragraph: kind === 'text' ? paragraphIndex : 0, kind, count,
+        el, text: kind === 'text' || kind === 'heading' ? text : '', id: 'b' + index, section, paragraph: kind === 'text' ? paragraphIndex : 0, kind, count,
         seconds: 0, visible: 0, seen: new Array(12).fill(0), episode: 0, episodeEligible: false,
         views: 0, rereads: 0, lastAway: -Infinity, inView: false,
         postedSeconds: 0, postedVisible: 0, postedCoverage: 0
@@ -514,7 +516,7 @@
     flush();
   }
 
-  function selectedInfo() {
+  function selectedInfo(includeLocalText = false) {
     const selection = document.getSelection();
     if (!selection || !selection.rangeCount || selection.isCollapsed) return null;
     // No guardar texto, selector CSS, HTML ni contenido fuera de la publicación.
@@ -543,7 +545,8 @@
     return {
       ...blockFields(b), end_block_id: last ? last.id : 'none', selected_words: words(text),
       selected_chars: text.length, selection_start: offset(b, range.startContainer, range.startOffset),
-      selection_end: offset(last, range.endContainer, range.endOffset)
+      selection_end: offset(last, range.endContainer, range.endOffset),
+      ...(includeLocalText ? {localText: text.slice(0, 600)} : {})
     };
   }
   function captureSelection(immediate = true) {
@@ -558,6 +561,7 @@
     emit('article_text_select', data, immediate);
   }
   function selectionChanged() {
+    rememberSearchSelection(false);
     clearTimeout(selectionTimer);
     selectionTimer = setTimeout(() => captureSelection(), 250);
   }
@@ -565,6 +569,7 @@
     if (!running || suspended || !e.isTrusted) return;
     const data = selectedInfo();
     if (!data) return;
+    rememberSearchSelection(true);
     captureSelection(false);
     noteActivity(e); totals.copies++;
     emit('article_text_copy', data);
@@ -649,6 +654,7 @@
     running = true; suspended = false; hidden = document.hidden; lastFinal = false;
     activeSeconds = 0; sentActiveSeconds = 0; maxScroll = 0; previousSelection = '';
     currentBlock = null; lastBlock = null; complete = false; paused = false;
+    recentSelection = recentCopy = null; activeSearchSelectionKey = '';
     sentProgress = new Set(); sentReadingProgress = new Set();
     startedAt = lastTick = lastActivity = lastHeartbeat = now();
     lastScrollY = scrollY; lastScrollAt = now(); scrollSpeed = 0; scrollRun = null;
@@ -682,6 +688,7 @@
     if (observer) observer.disconnect();
     listeners.forEach(off => off()); listeners = [];
     record = null; blocks = []; candidates.clear(); blockMap.clear(); linkMap.clear();
+    recentSelection = recentCopy = null; activeSearchSelectionKey = '';
     clearVisits();
   }
 
@@ -694,6 +701,84 @@
       read(CONSENT_KEY) === 'denied';
   }
 
+  // El texto de una selección solo se usa en memoria para ordenar conceptos
+  // del artículo público. No se añade a emit(), SessionStorage ni al portapapeles.
+  function rememberSearchSelection(isCopy) {
+    if (!running || !contentVisible() || trackingBlocked()) return;
+    const info = selectedInfo(true);
+    if (!info || !info.localText) {activeSearchSelectionKey = ''; return;}
+    const key = [info.block_id, info.end_block_id, info.selection_start, info.selection_end, info.selected_chars].join(':');
+    const signal = {key, text: info.localText, blockId: info.block_id, at: now()};
+    if (activeSearchSelectionKey !== key) recentSelection = signal;
+    activeSearchSelectionKey = key;
+    if (isCopy) recentCopy = signal;
+  }
+
+  function searchContext() {
+    if (!running || suspended || trackingBlocked()) return null;
+    rememberSearchSelection(false);
+    let current = lastBlock;
+    // Medir la ubicación ahora, antes de que el buscador oculte el artículo;
+    // no utilizar maxScroll, que puede corresponder a una sección anterior.
+    if (contentVisible()) {
+      const vp = viewport();
+      let best = 0;
+      for (const b of blocks) {
+        if (!b.text) continue;
+        const r = b.el.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0 || r.right <= 0 || r.left >= innerWidth || getComputedStyle(b.el).visibility === 'hidden') continue;
+        const top = Math.max(vp.top, r.top), bottom = Math.min(vp.bottom, r.bottom);
+        const overlap = bottom - top;
+        if (overlap < Math.min(15, r.height * .5)) continue;
+        const distance = Math.abs((top + bottom) / 2 - (vp.top + vp.bottom) / 2) / vp.height;
+        const weight = overlap * Math.max(.25, 1 - 1.4 * distance);
+        if (weight > best) {best = weight; current = b;}
+      }
+    }
+    const index = current ? blocks.indexOf(current) : -1;
+    const local = b => b && b.text ? {blockId: b.id, text: b.text.slice(0, 3500)} : null;
+    const signals = [];
+    for (const [source, signal, base] of [['text_copy', recentCopy, 12], ['text_selection', recentSelection, 10]]) {
+      if (!signal) continue;
+      const age = (now() - signal.at) / 1000;
+      if (age > 180) continue;
+      const i = blocks.findIndex(b => b.id === signal.blockId);
+      const distance = index < 0 || i < 0 ? 0 : Math.abs(index - i);
+      const weight = base * Math.exp(-age / 75) / (1 + Math.max(0, distance - 2) * .35);
+      if (weight >= 1) signals.push({source, text: signal.text, blockId: signal.blockId, weight});
+    }
+    if (current && current.text) signals.push({...local(current), source: 'reading_position', weight: 6});
+    if (current) {
+      const heading = blocks.find(b => b.section === current.section && b.kind === 'heading');
+      if (heading && heading !== current) signals.push({...local(heading), source: 'section_context', weight: 3});
+      const reread = blocks.slice(Math.max(0, index - 4), index + 5).filter(b => b.text && b.rereads > 0 && b !== current).sort((a,b) => b.rereads - a.rereads)[0];
+      if (reread) signals.push({...local(reread), source: 'reread', weight: 2.5});
+    }
+    const related = new Set([current, ...blocks.slice(Math.max(0,index-1), Math.max(0,index+2))]);
+    for (const signal of signals) related.add(blocks.find(b => b.id === signal.blockId));
+    return {articleId, articleUrl: canonical.pathname, blockId: current ? current.id : 'none',
+      sectionId: current ? current.section : 'none', readingPercentage: readingPct(), signals,
+      passages: Array.from(related).map(local).filter(Boolean)};
+  }
+
+  function searchEvent(name, details = {}) {
+    if (!running || suspended || trackingBlocked()) return;
+    const b = blocks.find(block => block.id === details.blockId);
+    const fields = {block_id: b ? b.id : 'none', section_id: b ? b.section : 'none',
+      reading_percentage: Number.isFinite(details.readingPercentage) ? pct(details.readingPercentage) : readingPct()};
+    if (name === 'article_search_open') { emit(name, fields); return; }
+    if (!['search_suggestion_view', 'search_suggestion_click'].includes(name)) return;
+    const {id, text, source, position} = details;
+    if (typeof id !== 'string' || !/^[a-z0-9-]{1,90}$/.test(id) || typeof text !== 'string' ||
+        text.length > 90 || !/^[\p{L}\p{M}\p{N} -]+$/u.test(text) || /\d{4,}/.test(text) || !text.trim() ||
+        !['text_copy','text_selection','reading_position','section_context','reread','article_context'].includes(source) ||
+        !Number.isInteger(position) || position < 1 || position > 5) return;
+    emit(name, {...fields, suggestion_id: id, suggestion_text: text, suggestion_source: source, suggestion_position: position});
+  }
+
   if (trackingBlocked()) clearVisits();
-  else start();
+  else {
+    start();
+    window.dylanMecaArticleContext = Object.freeze({snapshot: searchContext, track: searchEvent});
+  }
 })();
