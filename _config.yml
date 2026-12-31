@@ -119,6 +119,14 @@ analytics:
     anonymize_ip         : false # true, false (default)
 
 
+# Analítica editorial de publicaciones (GA4)
+article_analytics:
+  enabled: true
+  heartbeat_seconds: 15
+  idle_seconds: 90
+  max_local_events: 1000
+  debug: false
+
 # Site Author
 author:
   name             : "Dylan Meca"
