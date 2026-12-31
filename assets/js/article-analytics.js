@@ -33,6 +33,11 @@
   const SENSITIVE = 'form,input,textarea,select,[contenteditable]:not([contenteditable="false"]),[data-article-analytics-ignore],iframe';
   const round = value => Math.round(value * 10) / 10;
   const pct = value => Math.max(0, Math.min(100, Math.round(value)));
+  const unit = value => Math.max(0, Math.min(1, value));
+  // Modelo heurístico, no seguimiento ocular. La interacción confirma atención,
+  // pero nunca crea palabras leídas sin tiempo y exposición suficientes.
+  const READING_WEIGHTS = Object.freeze({time: .40, coverage: .25, scroll: .15,
+    reread: .10, selection: .07, click: .03});
   const now = () => performance.now();
 
   function hash(text) {
@@ -167,6 +172,8 @@
         el, text: kind === 'text' || kind === 'heading' ? text : '', id: 'b' + index, section, paragraph: kind === 'text' ? paragraphIndex : 0, kind, count,
         seconds: 0, visible: 0, seen: new Array(12).fill(0), episode: 0, episodeEligible: false,
         views: 0, rereads: 0, lastAway: -Infinity, inView: false,
+        sliceSeconds: new Array(12).fill(0), settledSeconds: 0,
+        selectedFraction: 0, copiedFraction: 0, clicks: 0, linkClicks: 0,
         postedSeconds: 0, postedVisible: 0, postedCoverage: 0
       };
       blocks.push(b); blockMap.set(el, b); totalWords += count;
@@ -195,12 +202,37 @@
       {block_id: 'none', section_id: 'none', paragraph_index: 0, block_kind: 'none'};
   }
   function coverage(b) { return b.seen.reduce((a, x) => a + x, 0) / b.seen.length; }
-  function estimated(b) {
-    return b.count ? Math.min(b.count, b.seconds * settings.wpm / 60, b.count * coverage(b)) : 0;
+  function readingEvidence(b) {
+    if (!b.count) return {base: 0, confidence: 0, estimated: 0};
+    const expected = b.count * 60 / settings.wpm;
+    const sliceExpected = expected / b.seen.length;
+    // Presupuesto por franja: detenerse siempre en la misma parte de un
+    // párrafo largo no permite acreditar sus otras franjas ni repetir palabras.
+    const base = b.seen.reduce((sum, seen, i) =>
+      sum + Math.min(seen, unit(b.sliceSeconds[i] / sliceExpected)), 0) / b.seen.length;
+    const time = unit(b.seconds / expected);
+    const cov = unit(coverage(b));
+    const scroll = unit(b.settledSeconds / expected);
+    // Señales opcionales: no exigir que el visitante haga clic o seleccione.
+    // Su influencia se satura y solo confirma exposición ya acreditada.
+    const reread = Math.max(base, unit(b.rereads / 2));
+    const selection = Math.max(base, unit(Math.max(.75 * b.selectedFraction, b.copiedFraction)));
+    const click = Math.max(base, unit((b.clicks + 1.5 * b.linkClicks) / 4));
+    const confidence = unit(READING_WEIGHTS.time * time + READING_WEIGHTS.coverage * cov +
+      READING_WEIGHTS.scroll * scroll + READING_WEIGHTS.reread * reread +
+      READING_WEIGHTS.selection * selection + READING_WEIGHTS.click * click);
+    // Ajuste moderado (hasta 15% de descuento por incertidumbre). El tiempo
+    // y la cobertura son límites duros; ni clics ni copiar pueden superarlos.
+    return {base, confidence, estimated: b.count * base * (.85 + .15 * confidence)};
   }
+  function estimated(b) { return readingEvidence(b).estimated; }
   function score(b) { return b.count ? pct(100 * estimated(b) / b.count) : 0; }
   function readWords() { return Math.min(totalWords, Math.round(blocks.reduce((sum, b) => sum + estimated(b), 0))); }
-  function readingPct() { return totalWords ? pct(100 * readWords() / totalWords) : 0; }
+  function readingPct() {
+    // Evitar redondear cada párrafo antes de ponderarlo por sus palabras.
+    const n = blocks.reduce((sum, b) => sum + estimated(b), 0);
+    return totalWords ? pct(100 * n / totalWords) : 0;
+  }
   function summary() {
     const n = readWords();
     return {
@@ -219,7 +251,10 @@
     record.blocks = blocks.map(b => ({
       block_id: b.id, section_id: b.section, paragraph_index: b.paragraph, kind: b.kind,
       word_count: b.count, active_seconds: round(b.seconds), visible_seconds: round(b.visible),
-      coverage: pct(coverage(b) * 100), reading_score: score(b), views: b.views, rereads: b.rereads
+      coverage: pct(coverage(b) * 100), reading_score: score(b), views: b.views, rereads: b.rereads,
+      estimated_words_read: round(estimated(b)), reading_confidence: pct(readingEvidence(b).confidence * 100),
+      settled_seconds: round(b.settledSeconds), selection_coverage: pct(b.selectedFraction * 100),
+      copy_coverage: pct(b.copiedFraction * 100), clicks: b.clicks, link_clicks: b.linkClicks
     }));
     const key = VISIT_PREFIX + record.visit_id;
     const raw = JSON.stringify(record);
@@ -387,7 +422,10 @@
       paused = idle;
       emit(idle ? 'reading_pause' : 'reading_resume', {reason: 'inactivity'}, false);
     }
-    const fast = t - lastScrollAt < 350 && scrollSpeed > 1000;
+    const scrolling = t - lastScrollAt < 500;
+    const fast = scrolling && scrollSpeed > 1000;
+    // Usar el scroll como calidad de atención, no como palabras leídas.
+    const stability = scrolling ? 1 - .65 * unit(scrollSpeed / 1000) : 1;
     const eligible = !idle && !fast && (document.hasFocus() || navigator.maxTouchPoints > 0);
     const visible = [];
     for (const b of candidates) {
@@ -424,13 +462,19 @@
         b.episodeEligible = b.views === 0 || (t - b.lastAway >= 3000 && b.seconds >= 1);
       }
       b.visible += dt;
-      b.seconds += dt * weight / weightSum;
+      const share = dt * weight / weightSum;
+      b.seconds += share;
+      b.settledSeconds += share * stability;
       b.episode += dt;
-      for (let i = 0; i < b.seen.length; i++) {
+      const fractions = b.seen.map((_, i) => {
         const a = r.top + r.height * i / b.seen.length;
         const z = r.top + r.height * (i + 1) / b.seen.length;
-        const fraction = Math.max(0, Math.min(bottom, z) - Math.max(top, a)) / Math.max(.01, z - a);
-        b.seen[i] = Math.max(b.seen[i], Math.min(1, fraction));
+        return unit(Math.max(0, Math.min(bottom, z) - Math.max(top, a)) / Math.max(.01, z - a));
+      });
+      const sumFractions = fractions.reduce((sum, x) => sum + x, 0);
+      for (let i = 0; i < b.seen.length; i++) {
+        b.seen[i] = Math.max(b.seen[i], fractions[i]);
+        if (sumFractions > 0) b.sliceSeconds[i] += share * fractions[i] / sumFractions;
       }
       if (b.episodeEligible && b.episode >= (b.views ? 2 : 1)) {
         b.episodeEligible = false; b.views++;
@@ -525,6 +569,12 @@
       }
     }
     const details = link ? linkFields(link) : {};
+    // Solo las pulsaciones sobre texto del artículo aportan evidencia; las
+    // de navegación, buscador o metadatos quedan fuera de este modelo.
+    if (b && b.count > 0 && region === 'body' && contentVisible()) {
+      if (link) b.linkClicks++;
+      else b.clicks++;
+    }
     totals.clicks++;
     emit('article_click', {
       ...blockFields(b), ...coords, region, element_kind: kind, scroll_depth: maxScroll,
@@ -578,6 +628,22 @@
       ...(includeLocalText ? {localText: text.slice(0, 600)} : {})
     };
   }
+  function selectionEvidence(data, isCopy) {
+    if (!contentVisible() || !data || !data.selected_words) return;
+    const first = blocks.findIndex(b => b.id === data.block_id);
+    const last = blocks.findIndex(b => b.id === data.end_block_id);
+    if (first < 0 || last < first) return;
+    const affected = blocks.slice(first, last + 1).filter(b => b.count > 0);
+    const count = affected.reduce((sum, b) => sum + b.count, 0);
+    if (!count) return;
+    // Selecciones extensas/repetidas no acumulan crédito de lectura. Solo
+    // se conserva la mayor fracción estimada de texto interactuado.
+    const fraction = unit(data.selected_words / count);
+    for (const b of affected) {
+      if (isCopy) b.copiedFraction = Math.max(b.copiedFraction, fraction);
+      else b.selectedFraction = Math.max(b.selectedFraction, fraction);
+    }
+  }
   function captureSelection(immediate = true) {
     if (!running || suspended) return;
     const data = selectedInfo();
@@ -587,6 +653,7 @@
     previousSelection = key;
     lastActivity = now();
     totals.selections++;
+    selectionEvidence(data, false);
     emit('article_text_select', data, immediate);
   }
   function selectionChanged() {
@@ -601,6 +668,7 @@
     rememberSearchSelection(true);
     captureSelection(false);
     noteActivity(e); totals.copies++;
+    selectionEvidence(data, true);
     emit('article_text_copy', data);
   }
 
