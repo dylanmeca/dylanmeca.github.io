@@ -160,6 +160,8 @@
   function pagehide() {
     if (ended) return;
     settle(); ended = true; gate = false;
+    selectedIntent=null; selectionKey=''; lastRange=null;
+    clearTimeout(selectionTimer);
     syncReportTimer();
     observer?.disconnect(); observer = null;
     checkpoint(); // Solo el resto; no duplica visibilitychange ni el intervalo.
@@ -174,7 +176,10 @@
   // Contexto del buscador: construir el índice de bloques solo al necesitarlo.
   // Las cadenas de selección y copia nunca se guardan ni se envían a GA4.
   let blocks = null, blockMap = new Map();
-  let recentSelection = null, recentCopy = null, selectionKey = '', selectionTimer = 0;
+  // Una selección explícita es una intención de búsqueda, aunque el
+  // lector tenga que desplazarse hasta la cabecera. Solo vive en memoria.
+  const selectionLifetimeMs = 120000;
+  let selectedIntent = null, selectionKey = '', selectionTimer = 0, lastRange = null;
   function indexContent() {
     if (blocks) return;
     blocks = [];
@@ -208,28 +213,101 @@
     while (el && body.contains(el)) { if (blockMap.has(el)) return blockMap.get(el); el = el.parentElement; }
     return null;
   }
+  function boundedTail(text, max) {
+    if (text.length <= max) return text;
+    const tail = text.slice(-max);
+    const boundary = tail.search(/\s/u);
+    return boundary >= 0 ? tail.slice(boundary+1) : tail;
+  }
+  function boundedHead(text, max) {
+    if (text.length <= max) return text;
+    const head = text.slice(0,max);
+    const boundary = head.search(/\s+\S*$/u);
+    return boundary > 0 ? head.slice(0,boundary) : head;
+  }
+  function captureSelection(range, first, last) {
+    // Obtener la selección desde los bloques públicos indexados, no desde
+    // la geometría actual ni de texto privado introducido por el visitante.
+    const start = blocks.indexOf(first), end = blocks.indexOf(last);
+    if (start < 0 || end < start) return null;
+    const pieces = [], limit = 600;
+    let length = 0;
+    for (let i=start;i<=end&&length<limit;i++) {
+      const b = blocks[i];
+      let from = null, to = null;
+      for (const span of b.spans) {
+        let hit = false;
+        try { hit = range.intersectsNode(span.node); } catch (_) {}
+        if (!hit) continue;
+        const a = span.start+(range.startContainer===span.node?range.startOffset:0);
+        const z = span.start+(range.endContainer===span.node?range.endOffset:span.node.nodeValue.length);
+        if (z<=a) continue;
+        if (from===null) from=a;
+        to=z;
+      }
+      if (from===null || to===null) continue;
+      const available = limit-length-(pieces.length?1:0);
+      if (available<=0) break;
+      const raw = b.text.slice(from,to);
+      const part = boundedHead(raw,available);
+      if (!part) break;
+      pieces.push({b,index:i,from,to:from+part.length,text:part});
+      length += part.length+(pieces.length>1?1:0);
+      if (part.length<raw.length) break;
+    }
+    if (!pieces.length) return null;
+    const leftEdge=pieces[0], rightEdge=pieces[pieces.length-1];
+    const selected=pieces.map(x=>x.text).join(' ');
+    if (!selected.trim()) return null;
+    // Hasta 300 caracteres por lado: primero el mismo párrafo, y si hay
+    // espacio, el párrafo inmediatamente vecino dentro de la misma sección.
+    const before=blocks[leftEdge.index-1], after=blocks[rightEdge.index+1];
+    const left=boundedTail((before?.section===leftEdge.b.section&&!before.heading&&before.text?before.text+' ':'')+
+      leftEdge.b.text.slice(0,leftEdge.from),300);
+    const right=boundedHead(rightEdge.b.text.slice(rightEdge.to)+
+      (after?.section===rightEdge.b.section&&!after.heading&&after.text?' '+after.text:''),300);
+    const passage=(left+selected+right).trim();
+    return {text:selected.trim(), passage, blockId:leftEdge.b.id, sectionId:leftEdge.b.section,
+      key:leftEdge.b.id+':'+leftEdge.from+':'+rightEdge.b.id+':'+rightEdge.to+':'+selected};
+  }
   function rememberSelection(copy = false) {
     if (ended || document.hidden || searchOpen()) return;
     const s = document.getSelection();
-    if (!s || !s.rangeCount || s.isCollapsed) { selectionKey = ''; return; }
+    if (!s || !s.rangeCount || s.isCollapsed) { selectionKey = ''; lastRange=null; return; }
     const range = s.getRangeAt(0), element = n => n.nodeType === Node.ELEMENT_NODE ? n : n.parentElement;
+    if (!copy && lastRange && lastRange[0]===range.startContainer && lastRange[1]===range.startOffset &&
+        lastRange[2]===range.endContainer && lastRange[3]===range.endOffset) return;
     const a = element(range.startContainer), z = element(range.endContainer);
     if (!a || !z || !body.contains(a) || !body.contains(z) || a.closest(excluded) || z.closest(excluded)) return;
     const fragment = range.cloneContents();
     if (fragment.querySelector('form,input,textarea,select,[contenteditable],iframe,[data-article-analytics-ignore]')) return;
-    fragment.querySelectorAll(excluded).forEach(n => n.remove());
-    const text = fragment.textContent.trim().slice(0,600);
-    if (!text) return;
     indexContent();
-    const block = blockFor(a);
-    if (!block) return;
-    const key = block.id + ':' + range.startOffset + ':' + range.endOffset + ':' + text;
-    let selectionY = null;
-    try {const rect=range.getBoundingClientRect(); if(rect.height>0)selectionY=(rect.top+rect.bottom)/2;}catch(_){}
-    const signal = {text, blockId:block.id, at:now(), scrollY:window.scrollY||0, selectionY};
-    if (selectionKey !== key) { recentSelection = signal; activity(); }
-    selectionKey = key;
-    if (copy) { recentCopy = signal; activity(); }
+    const first=blockFor(a), last=blockFor(z);
+    if (!first || !last) return;
+    const focus=captureSelection(range,first,last);
+    if (!focus) return;
+    if (copy || focus.key!==selectionKey) {
+      selectedIntent={...focus, at:now(), source:copy?'text_copy':'text_selection'};
+      activity();
+    }
+    // No reiniciar la caducidad al volver a consultar la misma selección,
+    // ni perder la intención cuando el navegador colapsa la selección.
+    selectionKey=focus.key;
+    lastRange=[range.startContainer,range.startOffset,range.endContainer,range.endOffset];
+  }
+  function selectionSnapshot() {
+    const intent=selectedIntent;
+    if (!intent) return null;
+    const age=now()-intent.at;
+    if (age>selectionLifetimeMs) {selectedIntent=null;return null;}
+    // Priorizar la selección sin relegar por completo las frases vecinas.
+    const weight=intent.source==='text_copy'?9:8;
+    return {articleId,articleUrl:canonical.pathname,blockId:intent.blockId,sectionId:intent.sectionId,
+      signals:[
+        {source:'reading_position',text:intent.passage,blockId:intent.blockId,weight:6},
+        {source:intent.source,text:intent.text,blockId:intent.blockId,weight}
+      ],
+      passages:[{blockId:intent.blockId,text:intent.passage}]};
   }
   // Aproximación de la línea de lectura: no es seguimiento ocular.
   // Sólo se examina la geometría al abrir el buscador, no durante cada scroll.
@@ -275,7 +353,12 @@
   }
   function snapshot() {
     if (ended || document.hidden || searchOpen() || !body.getClientRects().length) return null;
-    rememberSelection(); indexContent();
+    rememberSelection();
+    // Consultar la intención antes de buscar texto visible: funciona
+    // también cuando el lector ya está en la cabecera del artículo.
+    const pinned=selectionSnapshot();
+    if (pinned) return pinned;
+    indexContent();
     const head = document.querySelector('.masthead');
     const top = head && ['fixed','sticky'].includes(getComputedStyle(head).position) ? Math.max(0, Math.min(innerHeight, head.getBoundingClientRect().bottom)) : 0;
     const bottom = innerHeight, anchor = top + (bottom-top)*.42;
@@ -288,29 +371,14 @@
       visible.push({b,r,distance});
     }
     visible.sort((a,b)=>a.distance-b.distance || Math.abs((a.r.top+a.r.bottom)/2-anchor)-Math.abs((b.r.top+b.r.bottom)/2-anchor));
-    let focus=visible[0], readingLine=anchor;
-    // Una interacción explícita muy reciente puede identificar otro párrafo
-    // visible mejor que la línea estimada, siempre que no se haya desplazado.
-    const recent=[recentCopy,recentSelection].filter(Boolean).sort((a,b)=>b.at-a.at)[0];
-    if(recent&&now()-recent.at<=15000&&Math.abs((window.scrollY||0)-recent.scrollY)<40){
-      const target=visible.find(v=>v.b.id===recent.blockId);
-      if(target){focus=target;if(recent.selectionY!==null){const y=recent.selectionY+recent.scrollY-(window.scrollY||0);if(y>=top&&y<=bottom)readingLine=y;}}
-    }
+    const focus=visible[0];
     if(!focus)return null; // No inventar contexto al estar fuera del texto.
     const current=focus.b;
-    const text=focusedText(current,focus.r,top,bottom,readingLine);
+    const text=focusedText(current,focus.r,top,bottom,anchor);
     if(!text)return null;
-    const normalized=s=>s.normalize('NFC').toLocaleLowerCase('es').replace(/\s+/g,' ').trim();
-    const signals=[{source:'reading_position',text,blockId:current.id,weight:6}];
-    // Una selección/copia sólo refuerza el fragmento actual. No arrastrar
-    // intereses de otros párrafos ni del resto del artículo.
-    for(const [source,signal,base] of [['text_copy',recentCopy,12],['text_selection',recentSelection,10]]){
-      if(!signal||signal.blockId!==current.id)continue;
-      const age=(now()-signal.at)/1000;
-      if(age>45||!normalized(text).includes(normalized(signal.text)))continue;
-      signals.push({source,text:signal.text,blockId:current.id,weight:base*Math.exp(-age/30)});
-    }
-    return {articleId,articleUrl:canonical.pathname,blockId:current.id,sectionId:current.section,signals,passages:[{blockId:current.id,text}]};
+    return {articleId,articleUrl:canonical.pathname,blockId:current.id,sectionId:current.section,
+      signals:[{source:'reading_position',text,blockId:current.id,weight:6}],
+      passages:[{blockId:current.id,text}]};
   }
   function track(name, details = {}) {
     if (ended || !suggestionNames.has(name)) return;
@@ -320,6 +388,8 @@
   window.dylanMecaArticleContext = Object.freeze({snapshot,track});
   document.addEventListener('selectionchange', () => { clearTimeout(selectionTimer); selectionTimer = setTimeout(()=>rememberSelection(),120); });
   document.addEventListener('copy', e => { if (e.isTrusted !== false) rememberSelection(true); }, true);
+  body.addEventListener('pointerup', () => rememberSelection(), {passive:true});
+  body.addEventListener('keyup', () => rememberSelection(), {passive:true});
   document.addEventListener('visibilitychange',visibility);
   body.addEventListener('pointerdown',activity,{passive:true});
   body.addEventListener('pointermove',activity,{passive:true});
