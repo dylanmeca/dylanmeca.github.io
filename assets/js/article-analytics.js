@@ -239,10 +239,35 @@
     }
   }
 
+  // Solo tres eventos salen del navegador. El historial completo sigue siendo
+  // local y las sugerencias conservan acceso al contexto original.
+  function analyticsEvent(ev) {
+    if (!ev || !ev.params) return null;
+    const p = ev.params;
+    let params;
+    if (ev.name === 'article_reading_summary') {
+      if (typeof p.article_id !== 'string' || !p.article_id || !Number.isFinite(p.reading_percentage)) return null;
+      params = {article_id: p.article_id, reading_percentage: pct(p.reading_percentage)};
+    } else if (ev.name === 'search_suggestion_view' || ev.name === 'search_suggestion_click') {
+      if (typeof p.suggestion_text !== 'string') return null;
+      const text = p.suggestion_text.normalize('NFC').toLocaleLowerCase('es').replace(/\s+/g, ' ').trim();
+      if (!text || text.length > 90 || !/^[\p{L}\p{M}\p{N} -]+$/u.test(text) || /\d{4,}/.test(text)) return null;
+      params = {suggestion_text: text};
+    } else return null;
+    // Metadatos estándar de GA4 ya saneados por el motor (no dimensiones nuevas).
+    for (const key of ['page_location', 'page_referrer']) {
+      if (typeof p[key] === 'string') params[key] = p[key];
+    }
+    return {name: ev.name, params};
+  }
+
   // gtag no proporciona confirmación de recepción en Analytics. Se retira de
   // la cola al entregar el comando a la etiqueta, sin reintentos que lo dupliquen.
   function sendQueue(queue) {
-    if (!running || navigator.onLine === false || typeof window.gtag !== 'function') return 0;
+    // También filtrar colas de instalaciones anteriores, incluso sin conexión.
+    const allowed = queue.map(analyticsEvent).filter(Boolean);
+    queue.splice(0, queue.length, ...allowed);
+    if (!running || trackingBlocked() || navigator.onLine === false || typeof window.gtag !== 'function') return 0;
     let sent = 0;
     while (queue.length) {
       const ev = queue[0];
@@ -257,7 +282,8 @@
     if (!record) return;
     for (const row of storedVisits()) {
       if (row.record.visit_id === record.visit_id || row.record.ga_id !== settings.gaId) continue;
-      if (sendQueue(row.record.pending)) write(row.key, JSON.stringify(row.record));
+      sendQueue(row.record.pending);
+      write(row.key, JSON.stringify(row.record));
     }
   }
   function emit(name, payload = {}, immediate = true) {
@@ -273,9 +299,12 @@
     if (record.events.length > settings.maxEvents) {
       record.events.shift(); record.dropped_local++;
     }
-    record.pending.push(ev);
-    if (record.pending.length > MAX_QUEUE) {
-      record.pending.shift(); record.dropped_pending++;
+    const outbound = analyticsEvent(ev);
+    if (outbound) {
+      record.pending.push(outbound);
+      if (record.pending.length > MAX_QUEUE) {
+        record.pending.shift(); record.dropped_pending++;
+      }
     }
     if (immediate) {
       sendQueue(record.pending);
@@ -620,27 +649,31 @@
   }
   function pagehide(e) {
     if (!running || suspended || lastFinal) return;
-    // pagehide no es infalible; visibilitychange ya guardó un punto de control.
+    // Cada salida (incluida bfcache) cierra una visita de lectura. Ocultar la
+    // pestaña solo guarda estado: no debe crear resúmenes parciales duplicados.
     clearTimeout(selectionTimer); captureSelection(false); finishScroll(false);
     tick(); checkpoint(e.persisted ? 'bfcache' : 'pagehide', true);
     emit(e.persisted ? 'article_suspend' : 'article_exit', {...summary(), reason: e.persisted ? 'bfcache' : 'pagehide'});
-    lastFinal = !e.persisted;
+    emit('article_reading_summary', {reading_percentage: readingPct()});
+    lastFinal = true;
     suspended = true;
     clearInterval(timer);
     if (observer) observer.disconnect();
   }
   function pageshow(e) {
-    if (!running || !e.persisted || !suspended || lastFinal) return;
-    // Otra publicación puede haber cambiado la preferencia en la misma pestaña.
-    if (trackingBlocked()) {
-      stop(); return;
-    }
-    suspended = false; hidden = document.hidden;
-    lastTick = lastActivity = lastHeartbeat = now();
-    lastScrollY = scrollY; lastScrollAt = now();
-    observeBlocks();
+    if (!running || !e.persisted || !suspended || !lastFinal) return;
+    // Volver mediante Atrás/Adelante es otra visita, sin duplicar el resumen
+    // anterior. Conservar las señales recientes del buscador en memoria.
+    if (trackingBlocked()) { stop(); return; }
+    const selection = recentSelection, copy = recentCopy, selectionKey = activeSearchSelectionKey;
+    const lastId = lastBlock && lastBlock.id;
+    clearInterval(timer); clearTimeout(selectionTimer); clearTimeout(scrollTimer);
+    listeners.forEach(off => off()); listeners = [];
+    running = false;
+    start();
+    recentSelection = selection; recentCopy = copy; activeSearchSelectionKey = selectionKey;
+    lastBlock = blocks.find(b => b.id === lastId) || null;
     emit('article_resume', {reason: 'bfcache'});
-    timer = setInterval(loop, TIME_STEP);
   }
   function loop() {
     if (!running || suspended) return;
