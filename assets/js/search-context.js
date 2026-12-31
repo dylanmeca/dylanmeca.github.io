@@ -100,6 +100,13 @@
       if(commonLemmas.has(base)||verbIndex.get(base)?.has(base))return base;
       return '?';
     }
+    const lexical=entry(languageModel?.lex,k);
+    if(lexical){
+      const noun=(lexical.NOUN||0)+(lexical.PROPN||0)+(lexical.ADJ||0);
+      const verbal=(lexical.VERB||0)+(lexical.AUX||0);
+      if(noun>0&&verbal===0)return '';
+      if(verbal>0&&noun===0)return fold(entry(languageModel.lemmas,k)||'')||'?';
+    }
     const forms=verbIndex.get(k);
     if(forms){
       if(forms.has(k)&&commonLemmas.has(k))return k;
@@ -164,6 +171,103 @@
   const intersect = (a,b) => [...a].filter(t=>b.has(t)).length;
   const avg = xs => xs.length ? xs.reduce((a,b)=>a+b,0)/xs.length : 0;
   const clamp = (x,a,b) => Math.max(a,Math.min(b,x));
+  // Modelo compilado localmente. No se envía contexto ni se consulta una API.
+  let languageModel = null;
+  const languageURL = document.currentScript?.src;
+  if (languageURL && typeof fetch === 'function') {
+    const modelURL = new URL('search-language-model.json',languageURL);
+    if (modelURL.origin === location.origin) fetch(modelURL.href,{credentials:'same-origin'}).then(r=>{
+      if(!r.ok)throw Error('model unavailable');return r.json();
+    }).then(m=>{if(m.version===1&&m.kn&&m.lex&&m.trans&&m.patterns){m.kn.vocabSize=Object.keys(m.kn.cont).length;m.hasTags=Object.keys(m.tags||{}).length>0;languageModel=m;cached=null;}}).catch(()=>{});
+  }
+  const entry=(o,k)=>o&&Object.prototype.hasOwnProperty.call(o,k)?o[k]:undefined;
+  function knProbability(a,b,w){
+    const kn=languageModel?.kn;if(!kn)return 0;
+    const known=t=>entry(kn.cont,t)!==undefined||t==='^'?t:'<unk>';
+    a=known(a);b=known(b);w=known(w);
+    let p=((entry(kn.cont,w)||0)+.1)/(kn.total+.1*((kn.vocabSize||Object.keys(kn.cont).length)+1));
+    // Interpolated absolute discount with distinct-predecessor lower counts.
+    for(const row of [entry(kn.lower,b),entry(kn.tri,a+' '+b)]){
+      if(row&&row[0]>0)p=Math.max(0,(entry(row[2],w)||0)-.75)/row[0]+.75*row[1]/row[0]*p;
+    }
+    return Math.max(1e-12,p);
+  }
+  function languageLift(ws){
+    if(!languageModel||ws.length<2)return 0;
+    const seq=ws.map(key);let total=0;
+    for(let i=1;i<seq.length;i++){
+      const p=knProbability(seq[i-2]||'^',seq[i-1],seq[i]);
+      const kn=languageModel.kn;
+      const base=((entry(kn.cont,seq[i])||0)+.1)/(kn.total+.1*((kn.vocabSize||Object.keys(kn.cont).length)+1));
+      total+=clamp(Math.log(p/Math.max(1e-12,base)),-3,5);
+    }
+    return clamp(total/(seq.length-1),-3,3);
+  }
+  function fallbackTag(w,prev='',next=''){
+    const k=key(w);if(article.has(k))return 'DET';if(bridge.has(k))return 'ADP';
+    if(grammatical.has(k)||discourse.has(k)||weakModifiers.has(k)||stop.has(k))return 'X';
+    if(verbOf(w,prev,next))return 'VERB';if(/^[A-Z][A-Z0-9]+$/.test(w)||/\d/.test(w))return 'PROPN';
+    if(adjective(w)&&!nominalEvidence.has(k))return 'ADJ';return useful(w)?'NOUN':'X';
+  }
+  // HMM/Viterbi sobre etiquetas y formas anotadas; fallback conservador OOV.
+  function tagSequence(ws){
+    if(!languageModel||!languageModel.hasTags)return ws.map((w,i)=>fallbackTag(w,ws[i-1],ws[i+1]));
+    let states=[{tag:'^',score:0,path:[]}];const tags=Object.keys(languageModel.tags);
+    for(let i=0;i<ws.length;i++){
+      const w=ws[i],k=key(w),row=entry(languageModel.lex,k);const fallback=fallbackTag(w,ws[i-1],ws[i+1]);
+      const opts=row?Object.keys(row):[fallback];
+      states=opts.map(t=>{
+        const emission=row?Math.log(((row[t]||0)+.1)/((languageModel.tags[t]||1)+.1*10000)): -8;
+        let best=null;
+        for(const prev of states){const counts=entry(languageModel.trans,prev.tag)||{};const den=Object.values(counts).reduce((a,b)=>a+b,0)+.3*(tags.length+1);const score=prev.score+emission+Math.log(((counts[t]||0)+.3)/Math.max(.3,den));if(!best||score>best.score)best={tag:t,score,path:[...prev.path,t]};}
+        return best;
+      }).filter(Boolean);
+    }
+    return states.sort((a,b)=>b.score-a.score)[0]?.path||[];
+  }
+  function languageQuality(text){
+    const ws=words(text), ks=ws.map(key);if(!ws.length||ws.length>8)return -Infinity;
+    if(ks.some(k=>discourse.has(k)||grammatical.has(k)))return -Infinity;
+    if(bridge.has(ks[0])||article.has(ks[0])||weakModifiers.has(ks[0])||bridge.has(ks.at(-1))||article.has(ks.at(-1)))return -Infinity;
+    const tags=tagSequence(ws), action=tags[0]==='VERB';
+    if(action){const lemma=entry(languageModel?.lemmas,ks[0])||verbOf(ws[0]);if(!lemma||lemma==='?'||fold(lemma)!==ks[0]||auxiliaries.has(ks[0]))return -Infinity;}
+    if(tags.some((t,i)=>['X','AUX','PRON','SCONJ','CCONJ','ADV','INTJ','PUNCT'].includes(t)||(t==='VERB'&&i!==0)))return -Infinity;
+    if(!tags.some(t=>t==='NOUN'||t==='PROPN'))return -Infinity;
+    if(tags[0]==='ADJ'&&!(tags[1]==='NOUN'||tags[1]==='PROPN'))return -Infinity;
+    if(tags.at(-1)==='ADP'||tags.at(-1)==='DET')return -Infinity;
+    for(let i=0;i<tags.length;i++)if(tags[i]==='DET'&&(i===0||tags[i-1]!=='ADP'||!['NOUN','PROPN','ADJ'].includes(tags[i+1])))return -Infinity;
+    const pattern=entry(languageModel?.patterns,tags.join(' '))||0;
+    const syntax=pattern?Math.min(1.3,Math.log1p(pattern)*.15):0;
+    return languageLift(ws)*.40+syntax+(ws.length>1?.25:0);
+  }
+  // Búsqueda en haz de secuencias atestiguadas. Sólo palabras y transiciones
+  // procedentes de este pasaje público; el corpus externo sólo puntúa.
+  function composePhrases(text, result){
+    const edges=new Map(), triples=new Set(), surfaces=new Map(), starts=new Set();
+    for(const part of segment(text)){
+      const ts=words(part);if(ts.length>180)continue;const tags=tagSequence(ts);
+      for(let i=0;i<ts.length;i++){
+        const k=key(ts[i]);if(!surfaces.has(k))surfaces.set(k,ts[i]);
+        if(['NOUN','PROPN','VERB'].includes(tags[i])&&useful(ts[i]))starts.add(k);
+        if(i+1<ts.length){if(!edges.has(k))edges.set(k,new Map());inc(edges.get(k),key(ts[i+1]));}
+        if(i+2<ts.length)triples.add(k+' '+key(ts[i+1])+' '+key(ts[i+2]));
+      }
+    }
+    let beam=[...starts].slice(0,80).map(k=>({seq:[k],score:0}));let added=0;
+    for(let length=2;length<=7&&beam.length;length++){
+      const candidates=[];
+      for(const b of beam)for(const [next,n] of edges.get(b.seq.at(-1))||[]){
+        if(b.seq.includes(next)||discourse.has(next)||grammatical.has(next))continue;
+        if(length>2&&!triples.has(b.seq.at(-2)+' '+b.seq.at(-1)+' '+next))continue;
+        const seq=[...b.seq,next];const ws=seq.map(k=>surfaces.get(k));const phrase=canonicalText(ws.join(' '));
+        const quality=languageQuality(phrase);const score=b.score+Math.log1p(n)*.3+languageLift(ws)*.15;
+        if(Number.isFinite(quality)&&phrase.length<=90&&!/\d{4,}/.test(phrase)&&!result.has(phrase)&&added<40){inc(result,phrase);added++;}
+        if(!['X','AUX','PRON','SCONJ','CCONJ','ADV'].includes(fallbackTag(ws.at(-1),ws.at(-2))))candidates.push({seq,score});
+      }
+      beam=candidates.sort((a,b)=>b.score-a.score||a.seq.join(' ').localeCompare(b.seq.join(' '))).slice(0,24);
+    }
+  }
+
   // Extraer sintagmas con núcleo nominal; evitar fragmentos discursivos y
   // reformular un predicado como infinitivo + objeto (o nombre de acción
   // atestiguado). No hay frases de búsqueda prefabricadas.
@@ -210,13 +314,14 @@
       // no conceptos. Las reglas no dependen de ningún artículo concreto.
       const pieces=sentence.split(/\b(?:con el fin de|a fin de|con el objetivo de|con la intenci[oó]n de|de modo que|de manera que|en lugar de|a pesar de|por lo tanto|por ejemplo|sin embargo|es decir|ya que|puesto que|debido a que|gracias a que|si bien|as[ií] como|en cuanto a|en relaci[oó]n con)\b/giu);
       for(const part of pieces){
-        const ts=words(part);let current=[],lemma='',prior='X';
+        const ts=words(part), parsed=languageModel?.hasTags?tagSequence(ts):null;let current=[],lemma='',prior='X';
         const flush=()=>{if(current.length)emit(current,lemma);current=[];lemma='';prior='X';};
         for(let i=0;i<ts.length;i++){
           const w=ts[i],k=key(w),prev=ts[i-1]||'',next=ts[i+1]||'';
-          const verb=verbOf(w,prev,next);
+          const pos=parsed?.[i];
+          const verb=pos==='VERB'||pos==='AUX'?(fold(entry(languageModel?.lemmas,k)||verbOf(w,prev,next))||'?'):pos&&['NOUN','PROPN','ADJ'].includes(pos)?'':verbOf(w,prev,next);
           if(verb&&!article.has(k)&&!bridge.has(k)){flush();lemma=verb;continue;}
-          const tag=kind(w,prev,next);
+          const tag=pos&&['NOUN','PROPN','ADJ'].includes(pos)&&useful(w)&&!discourse.has(k)&&!grammatical.has(k)?'N':kind(w,prev,next);
           if(tag==='N'){current.push(w);prior='N';}
           else if(tag==='P'&&current.length&&prior==='N'&&['de','del','en','con','para','por','of','in','with','for'].includes(k)&&
             (kind(next,w,ts[i+2])==='N'||(article.has(key(next))&&kind(ts[i+2]||'',next,ts[i+3])==='N'))){current.push(w);prior='P';}
@@ -227,6 +332,8 @@
         flush();
       }
     }
+    composePhrases(text,result);
+    for(const phrase of result.keys())if(!Number.isFinite(languageQuality(phrase)))result.delete(phrase);
     return result;
   }
 
@@ -252,7 +359,7 @@
     }
     prepareMorphology(raw);
     const vocab=new Set(raw.flatMap(d=>words(d.text).filter(useful).map(key)));
-    const norm=w=>root(key(w),vocab);
+    const norm=w=>root(fold(entry(languageModel?.lemmas,key(w))||w),vocab);
     const termCount=new Map(), phraseCount=new Map(), df=new Map();
     let total=0;
     const docs=raw.map(d=>{
@@ -322,6 +429,7 @@
     const ranked=[];
     for(const p of pool.values()){
       const ts=[...p.ts];
+      const linguistic=languageQuality(p.text);if(!Number.isFinite(linguistic))continue;
       let direct=0, primary=null;
       for(const s of signals){
         const overlap=intersect(p.ts,s.ts)/p.ts.size;
@@ -355,7 +463,7 @@
       const action=verbOf(words(p.text)[0]||'');
       const natural=(p.meta?.65:0)+(action&&action!=='?'&&!auxiliaries.has(action)?1.4:0);
       const generic=ts.length===1&&!p.meta?1.05:0;
-      p.score=direct*.48+joint+2*cross-isolatedModifier-generic+Math.log1p(covered*6)*.65+multi+natural+specificity*.13+Math.log1p(p.support)*.12+(other?.2:0);
+      p.score=linguistic+direct*.48+joint+2*cross-isolatedModifier-generic+Math.log1p(covered*6)*.65+multi+natural+specificity*.13+Math.log1p(p.support)*.12+(other?.2:0);
       if(ts.length===1 && p.text.length<4)p.score-=.6;
       p.source=primary?.value>0?primary.source:'reading_position';p.blockId=primary?.value>0?(primary.blockId||context.blockId):context.blockId;
       ranked.push(p);
