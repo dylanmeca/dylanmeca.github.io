@@ -31,11 +31,17 @@
   // Solo se guarda una cola pequeña de entregas pendientes, nunca historial
   // de navegación, selecciones, coordenadas ni un registro por párrafo.
   let pending = [];
+  function restoreQueue() {
+    if (!storage) return;
+    try {
+      const old = JSON.parse(storage.getItem(queueKey) || '[]');
+      if (Array.isArray(old)) pending = old.filter(e => e && e.params && (
+        (e.name === 'article_reading_summary' && typeof e.params.article_id === 'string' && Number.isFinite(e.params.reading_seconds) && e.params.reading_seconds >= 0) ||
+        (suggestionNames.has(e.name) && normalSuggestion(e.params.suggestion_text)))).slice(-200);
+    } catch (_) {}
+  }
+  restoreQueue();
   try {
-    const old = JSON.parse(get(queueKey) || '[]');
-    if (Array.isArray(old)) pending = old.filter(e => e && e.params && (
-      (e.name === 'article_reading_summary' && typeof e.params.article_id === 'string' && Number.isFinite(e.params.reading_seconds)) ||
-      (suggestionNames.has(e.name) && normalSuggestion(e.params.suggestion_text)))).slice(-200);
     const keys = [];
     for (let i = 0; i < (storage?.length || 0); i++) {
       const key = storage.key(i);
@@ -61,13 +67,23 @@
     saveQueue();
   }
   function emit(name, params) {
-    if (blocked()) return;
-    pending.push({name, params: {...params, page_location: pageLocation}});
+    if (blocked()) { flush(); return false; }
+    // Combinar únicamente segundos todavía pendientes del mismo artículo.
+    // No reenviar segundos ya entregados a gtag ni agrupar vistas/clics.
+    const previous = name === 'article_reading_summary' && pending.find(e =>
+      e.name === name && e.params.article_id === params.article_id && e.params.page_location === pageLocation);
+    if (previous) previous.params.reading_seconds += params.reading_seconds;
+    else pending.push({name, params: {...params, page_location: pageLocation}});
     if (pending.length > 200) pending.shift();
+    saveQueue(); // Persistir antes del intento de envío.
     flush();
+    return true;
   }
   // Cronómetro por transiciones: sin sondeo periódico del DOM ni del scroll.
+  // El temporizador de 30 s solo consulta el acumulador, no el contenido.
+  const reportEveryMs = 30000;
   let activeMs = 0, since = null, lastActivity = now(), ended = false;
+  let reportedSeconds = 0, reportTimer = null;
   let intersects = false, gate = false, observer = null;
   const searchOpen = () => !!overlay?.classList.contains('is--visible');
   function inViewport() {
@@ -98,6 +114,29 @@
     const value = activeMs + (since === null ? 0 : Math.max(0, Math.min(now(), lastActivity + idle) - since));
     return Math.max(0, Math.round(value * .001));
   }
+  function checkpoint() {
+    const total = measure();
+    const delta = Math.max(0, total - reportedSeconds);
+    if (blocked()) {
+      // No conservar ni reenviar tiempo descartado por privacidad.
+      reportedSeconds = total;
+      flush();
+      return;
+    }
+    if (delta > 0 && emit('article_reading_summary', {article_id: articleId, reading_seconds: delta})) {
+      reportedSeconds = total;
+    } else {
+      flush(); // Reintentar la cola aunque no haya nuevos segundos.
+    }
+  }
+  function syncReportTimer() {
+    if (ended || document.hidden) {
+      if (reportTimer !== null) clearInterval(reportTimer);
+      reportTimer = null;
+    } else if (reportTimer === null) {
+      reportTimer = setInterval(checkpoint, reportEveryMs);
+    }
+  }
   function observe() {
     intersects = inViewport(); refresh();
     if (typeof IntersectionObserver === 'function') {
@@ -111,17 +150,26 @@
       observer.observe(body);
     }
   }
-  function visibility() { refresh(now(), !document.hidden); if (document.hidden) flush(); }
+  function visibility() {
+    if (ended) return;
+    refresh(now(), !document.hidden);
+    if (document.hidden) checkpoint(); // Principal respaldo antes de salir.
+    else flush(); // Reintentar lo que quedó pendiente al volver.
+    syncReportTimer();
+  }
   function pagehide() {
     if (ended) return;
     settle(); ended = true; gate = false;
+    syncReportTimer();
     observer?.disconnect(); observer = null;
-    emit('article_reading_summary', {article_id: articleId, reading_seconds: measure()});
+    checkpoint(); // Solo el resto; no duplica visibilitychange ni el intervalo.
   }
   function pageshow(e) {
     if (!e.persisted || !ended) return;
-    ended = false; activeMs = 0; since = null; lastActivity = now();
-    observe(); flush();
+    // Otra página de la misma pestaña pudo haber enviado la cola persistida.
+    restoreQueue();
+    ended = false; activeMs = 0; since = null; lastActivity = now(); reportedSeconds = 0;
+    observe(); flush(); syncReportTimer();
   }
   // Contexto del buscador: construir el índice de bloques solo al necesitarlo.
   // Las cadenas de selección y copia nunca se guardan ni se envían a GA4.
@@ -284,5 +332,5 @@
   if (overlay && typeof MutationObserver === 'function') new MutationObserver(()=>{
     intersects = inViewport(); refresh();
   }).observe(overlay,{attributes:true,attributeFilter:['class']});
-  observe(); flush();
+  observe(); flush(); syncReportTimer();
 })();
