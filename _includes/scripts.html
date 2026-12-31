@@ -22,6 +22,9 @@
 {% include analytics.html %}
 {% if page.collection == "posts" and site.article_analytics.enabled and site.analytics.provider == "google-gtag" and site.analytics.google.tracking_id and page.analytics != false and jekyll.environment == "production" %}
   <script defer src="{{ '/assets/js/article-analytics.js' | relative_url }}?v={{ site.time | date: '%s' }}"></script>
+  {% if site.search == true and search_provider == "lunr" %}
+    <script defer src="{{ '/assets/js/search-context.js' | relative_url }}?v={{ site.time | date: '%s' }}"></script>
+  {% endif %}
 {% endif %}
 {% include /comments-providers/scripts.html locale=locale %}
 
