@@ -205,6 +205,54 @@
   const intersect = (a,b) => [...a].filter(t=>b.has(t)).length;
   const avg = xs => xs.length ? xs.reduce((a,b)=>a+b,0)/xs.length : 0;
   const clamp = (x,a,b) => Math.max(a,Math.min(b,x));
+  // Formato compacto v2: vocabulario compartido y tablas de enteros varint.
+  // La decodificación es sin pérdida; las tablas de n-gramas permanecen en
+  // arrays tipados, sin reconstruir cientos de miles de propiedades JS.
+  function unpackInts(packed) {
+    const [length, encoded] = packed;
+    const raw = atob(encoded), out = new Uint32Array(length);
+    let pos=0, value=0, shift=0;
+    for(let i=0;i<raw.length;i++){
+      const byte=raw.charCodeAt(i);
+      value+=(byte&127)*2**shift;
+      if(byte&128){shift+=7;if(shift>28)throw Error('Invalid varint');}
+      else {if(pos>=length||value>0xffffffff)throw Error('Invalid model');out[pos++]=value;value=0;shift=0;}
+    }
+    if(pos!==length||shift!==0)throw Error('Incomplete model');
+    return out;
+  }
+  function undelta(a){for(let i=1;i<a.length;i++)a[i]+=a[i-1];return a;}
+  function packedTable(table){
+    const keys=undelta(unpackInts(table.keys)), offsets=undelta(unpackInts(table.offsets)), data=unpackInts(table.data);
+    if(offsets.length!==keys.length+1||offsets[offsets.length-1]!==data.length)throw Error('Invalid table');
+    for(let i=0;i<keys.length;i++){
+      let word=0;
+      for(let j=offsets[i]+2;j<offsets[i+1];j+=2){word+=data[j];data[j]=word;}
+    }
+    return {keys,offsets,data};
+  }
+  function packedRow(table,key,word){
+    if(key===undefined||word===undefined)return null;
+    let lo=0,hi=table.keys.length-1;
+    while(lo<=hi){const mid=(lo+hi)>>>1,k=table.keys[mid];if(k<key)lo=mid+1;else if(k>key)hi=mid-1;else{
+      const start=table.offsets[mid],end=table.offsets[mid+1],data=table.data;
+      let left=0,right=(end-start-2)/2-1,count=0;
+      while(left<=right){const m=(left+right)>>>1,j=start+2+m*2,id=data[j];if(id<word)left=m+1;else if(id>word)right=m-1;else{count=data[j+1];break;}}
+      return [data[start],data[start+1],count];
+    }}
+    return null;
+  }
+  function decodeModel(m){
+    if(m.version===1)return m; // Compatibilidad con el modelo anterior.
+    if(m.version!==2)throw Error('Unknown language model version');
+    const vocab=m.vocabulary, names=m.tagNames, ids=new Map(vocab.map((w,i)=>[w,i]));
+    const dict=()=>Object.create(null);
+    const pairs=(packed,mapValue=v=>v)=>{const a=unpackInts(packed),out=dict();for(let i=0;i<a.length;i+=2)out[vocab[a[i]]]=mapValue(a[i+1]);return out;};
+    const lex=dict(), a=unpackInts(m.lexPacked);
+    for(let i=0;i<a.length;){const w=vocab[a[i++]],n=a[i++],row=dict();for(let j=0;j<n;j++)row[names[a[i++]]]=a[i++];lex[w]=row;}
+    const patterns=dict();for(const [p,n] of Object.entries(m.patternsPacked))patterns[Array.from(p,c=>names[c.charCodeAt(0)-65]).join(' ')]=n;
+    return {version:1,sources:m.sources,lex,lemmas:pairs(m.lemmasPacked,i=>vocab[i]),tags:m.tags,trans:m.trans,patterns,participles:pairs(m.participlesPacked),kn:{total:m.kn.total,cont:pairs(m.kn.contPacked),packed:true,ids,vocabLength:vocab.length,lower:packedTable(m.kn.lower),tri:packedTable(m.kn.tri)}};
+  }
   // Modelo compilado localmente. No se envía contexto ni se consulta una API.
   let languageModel = null, modelLoading = false;
   const languageURL = document.currentScript?.src;
@@ -212,7 +260,7 @@
     const modelURL = new URL('search-language-model.json',languageURL);
     if (modelURL.origin === location.origin) { modelLoading=true; fetch(modelURL.href,{credentials:'same-origin'}).then(r=>{
       if(!r.ok)throw Error('model unavailable');return r.json();
-    }).then(m=>{if(m.version===1&&m.kn&&m.lex&&m.trans&&m.patterns){m.kn.vocabSize=Object.keys(m.kn.cont).length;m.hasTags=Object.keys(m.tags||{}).length>0;languageModel=m;cached=null;}}).catch(()=>{}).finally(()=>{modelLoading=false;if(open&&snapshot&&!items.length){items=suggestions(snapshot);render();sync();}}); }
+    }).then(raw=>{const m=decodeModel(raw);if(m.version===1&&m.kn&&m.lex&&m.trans&&m.patterns){m.kn.vocabSize=Object.keys(m.kn.cont).length;m.hasTags=Object.keys(m.tags||{}).length>0;languageModel=m;cached=null;}}).catch(()=>{}).finally(()=>{modelLoading=false;if(open&&snapshot&&!items.length){items=suggestions(snapshot);render();sync();}}); }
   }
   const entry=(o,k)=>o&&Object.prototype.hasOwnProperty.call(o,k)?o[k]:undefined;
   function knProbability(a,b,w){
@@ -221,7 +269,12 @@
     a=known(a);b=known(b);w=known(w);
     let p=((entry(kn.cont,w)||0)+.1)/(kn.total+.1*((kn.vocabSize||Object.keys(kn.cont).length)+1));
     // Interpolated absolute discount with distinct-predecessor lower counts.
-    for(const row of [entry(kn.lower,b),entry(kn.tri,a+' '+b)]){
+    if(kn.packed){
+      const ai=kn.ids.get(a),bi=kn.ids.get(b),wi=kn.ids.get(w);
+      for(const row of [packedRow(kn.lower,bi,wi),packedRow(kn.tri,ai===undefined||bi===undefined?undefined:ai*kn.vocabLength+bi,wi)]){
+        if(row&&row[0]>0)p=Math.max(0,row[2]-.75)/row[0]+.75*row[1]/row[0]*p;
+      }
+    }else for(const row of [entry(kn.lower,b),entry(kn.tri,a+' '+b)]){
       if(row&&row[0]>0)p=Math.max(0,(entry(row[2],w)||0)-.75)/row[0]+.75*row[1]/row[0]*p;
     }
     return Math.max(1e-12,p);
