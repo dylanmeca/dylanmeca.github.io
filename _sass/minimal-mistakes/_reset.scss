@@ -30,16 +30,18 @@ html {
 
 body { margin: 0; }
 
-/* Selected elements */
+/* Selección de texto: dorado antiguo de la paleta del blog. */
 
 ::-moz-selection {
-  color: #fff;
-  background: #000;
+  color: #141010;
+  background-color: #D8BC7C;
+  text-shadow: none;
 }
 
 ::selection {
-  color: #fff;
-  background: #000;
+  color: #141010;
+  background-color: #D8BC7C;
+  text-shadow: none;
 }
 
 /* Display HTML5 elements in IE6-9 and FF3 */
