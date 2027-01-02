@@ -26,6 +26,9 @@
     <script defer src="{{ '/assets/js/search-context.js' | relative_url }}?v={{ site.time | date: '%s' }}"></script>
   {% endif %}
 {% endif %}
+{% if site.search == true and search_provider == "lunr" and page.collection != "posts" %}
+  <script defer src="{{ '/assets/js/search-trends.js' | relative_url }}?v={{ site.time | date: '%s' }}"{% if site.article_analytics.enabled and site.analytics.provider == "google-gtag" and site.analytics.google.tracking_id and page.analytics != false and jekyll.environment == "production" %} data-ga-id="{{ site.analytics.google.tracking_id | escape }}"{% endif %}></script>
+{% endif %}
 {% include /comments-providers/scripts.html locale=locale %}
 
 {% if site.after_footer_scripts %}
