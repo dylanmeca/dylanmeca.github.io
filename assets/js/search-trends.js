@@ -80,7 +80,7 @@
       button.className = 'search-context__item';
 
       const icon = document.createElement('span');
-      icon.className = 'fas fa-chart-line search-context__icon';
+      icon.className = 'fas fa-search search-context__icon';
       icon.setAttribute('aria-hidden', 'true');
 
       const label = document.createElement('span');
