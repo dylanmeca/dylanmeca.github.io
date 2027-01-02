@@ -1,0 +1,20 @@
+{
+  "trends": [
+    {
+      "text": "ciencia de datos desde cero",
+      "sponsored": false
+    },
+    {
+      "text": "Linux en Windows con WSL2",
+      "sponsored": false
+    },
+    {
+      "text": "escribir como hablas",
+      "sponsored": false
+    },
+    {
+      "text": "personalizar Whiptail en Linux",
+      "sponsored": false
+    }
+  ]
+}
